@@ -228,3 +228,10 @@ def test_without_a_procedure_the_web_pages_are_linked_and_nothing_is_said_to_be_
     assert reply.status == "answered" and reply.procedure_id is None
     assert INFORMATIONAL_NOTE in reply.text and "https://iro.sabanciuniv.edu/en/how-obtain-tax-id" in reply.text
     assert [s["source_id"] for s in reply.sources] == ["WEB_IRO_EN_HOW_OBTAIN_TAX_ID"]
+
+
+def test_each_reply_carries_its_time_and_token_count(store):
+    seed(store, PASSPORT_TOO_SHORT)
+    reply, _ = chat(store, [d("final_answer", {"summary": "Your passport ends too early.",
+                                                "claims": [{"rule_id": "R006", "status": "fail"}]})])
+    assert reply.seconds >= 0 and reply.tokens is None and reply.cost_usd is None    # a scripted model reports none

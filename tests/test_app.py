@@ -302,6 +302,47 @@ def test_with_the_local_model_the_plan_is_ordered_by_code_and_says_so(page_env):
     assert any("Ordered by code" in c.value for c in page.caption)
 
 
+def test_each_reply_shows_how_it_was_obtained_as_a_graph(page_env):
+    seed(page_env)
+    details = {"status": "answered", "model": "gpt-test (OpenAI, cloud)", "seconds": 3.2, "tokens": 1500,
+               "cost_usd": 0.0021, "gate_issues": [],
+               "steps": [{"step": 1, "thought": "", "action": "search_sources", "args": {}, "ok": True, "error": None},
+                         {"step": 2, "thought": "", "action": "final_answer", "args": {}, "ok": True, "error": None}],
+               "reflections": [{"by": "Gate 1", "issues": ["CLAIM_MISMATCH R006"]}]}
+    with TwinStore(page_env) as store:
+        store.add_chat_message(ChatMessage(user_id="demo-user", role="assistant", content="Fix your passport first.",
+                                           procedure_id="ikamet_first", details=details))
+    page = run_page()
+    assert not page.exception
+    labels = [e.label for e in page.expander]
+    assert any(l.startswith("How I got this answer") and "1,500 tokens" in l and "$0.0021" in l for l in labels)
+    graphs = page.get("graphviz_chart")
+    assert graphs and "search_sources" in graphs[0].proto.spec and "Gate 0" in graphs[0].proto.spec
+
+
+def test_turn_and_team_graphs_follow_the_agent_path():
+    turn = app.turn_graph({"steps": [{"step": 1, "action": "record_fact", "ok": False}], "status": "fallback",
+                           "gate_issues": [{"code": "X"}], "reflections": []})
+    assert "record_fact" in turn and "refused" in turn and "1 issue(s) left" in turn and "g0 -> s1" in turn
+    team = app.team_graph({"findings": [{"section": "Passport", "passed": 2, "failed": 1, "unknown": 0},
+                                        {"section": "Insurance", "passed": 1, "failed": 0, "unknown": 2}],
+                           "gate_issues": [], "status": "answered"})
+    assert "orch -> w1" in team and "orch -> w2" in team and "w2 -> g1" in team and "Worker: Insurance" in team
+    assert app.usage_line({"seconds": 4.0, "tokens": None, "cost_usd": None}) == "4.0 s"
+
+
+def test_finding_rows_count_each_workers_rules():
+    from src.agent.answer import Finding
+    from src.models import RuleResult
+    results = [RuleResult(rule_id="R006", status="fail", severity="blocking", section="passport_photo",
+                          description="d", rule_status="verified"),
+               RuleResult(rule_id="R008", status="unknown", severity="blocking", section="passport_photo",
+                          description="d", rule_status="verified")]
+    finding = Finding(finding_id="F1", section_id="passport_photo", summary="", rule_results=results)
+    [row] = app.finding_rows(IKAMET, [finding])
+    assert row["failed"] == 1 and row["unknown"] == 1 and row["passed"] == 0 and row["section"] != "passport_photo"
+
+
 def test_empty_twin_opens_the_chat_with_a_welcome(page_env):
     page = run_page()
     assert not page.exception

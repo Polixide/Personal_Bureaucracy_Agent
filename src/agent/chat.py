@@ -26,6 +26,7 @@ The conversation is kept in the Twin (chat_messages), so it continues across ses
 import re
 from collections.abc import Callable
 from datetime import date
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -42,7 +43,8 @@ from src.agent.loop import assistant_message, error_message
 from src.agent.orchestrator import Orchestrator, RunState, log_result, make_context, reflection, repair_message
 from src.agent.stated import stated_in, states_something
 from src.agent import gate0
-from src.llm import Backend, LLMError, ask_structured, is_cloud_backend, local_backend, to_json
+from src.llm import (USAGE, Backend, LLMError, ask_structured, is_cloud_backend, local_backend, to_json,
+                     usage_summary)
 from src.memory.episodes import lessons_for
 from src.models import Issue, Pack
 from src.rag.index import Hit, search, search_corpus
@@ -161,6 +163,9 @@ class ChatReply(BaseModel):
     gate_issues: list[dict] = Field(default_factory=list)
     reflections: list[dict] = Field(default_factory=list)   # correction rounds: {"by": ..., "issues": [...]}
     model: str = ""
+    seconds: float = 0.0                 # the whole turn
+    tokens: int | None = None            # model tokens of the turn (None: not reported)
+    cost_usd: float | None = None        # estimated cloud cost of the turn (None: local model or no price)
 
 
 # ---------------------------------------------------------------- gate --
@@ -603,14 +608,18 @@ def refused_reply(issues: list[Issue], model_label: str = "") -> ChatReply:
                      gate_issues=[issue.model_dump() for issue in issues], model=model_label)
 
 
-def build_reply(result: AgentResult, ctx: ToolContext, passages: list[Hit], model_label: str) -> ChatReply:
-    """What the chat view shows for one finished turn: the text, its checks, sources, facts and reflection rounds."""
+def build_reply(result: AgentResult, ctx: ToolContext, passages: list[Hit], model_label: str, usage: dict,
+                seconds: float) -> ChatReply:
+    """What the chat view shows for one finished turn: text, checks, sources, facts, reflection rounds, cost."""
+    measured = bool(usage.get("requests")) and usage.get("input_tokens") is not None   # no logged request: unknown
+    tokens = usage["input_tokens"] + usage["output_tokens"] if measured else None
     return ChatReply(text=reply_text(result), status=result.status, trace_id=result.trace_id,
                      procedure_id=ctx.procedure_id, sources=reply_sources(ctx.pack(), result.answer, passages),
                      facts=recorded_facts(ctx, result), proposals=result.proposals,
                      steps=[step.model_dump(mode="json") for step in result.steps], llm_calls=result.llm_calls,
                      gate_issues=[issue.model_dump() for issue in result.gate_issues],
-                     reflections=result.reflections, model=model_label)
+                     reflections=result.reflections, model=model_label, seconds=round(seconds, 1), tokens=tokens,
+                     cost_usd=usage.get("cost_usd") if usage.get("cloud_requests") else None)
 
 
 def run_chat(message: str, store: TwinStore, packs: dict[str, Pack], user_id: str, today: date, backend: Backend,
@@ -625,7 +634,7 @@ def run_chat(message: str, store: TwinStore, packs: dict[str, Pack], user_id: st
     refused = gate0.check_message(message)
     if refused:                                       # Gate 0: no model call, nothing written to the Twin
         return refused_reply(refused, model_label)
-    started = utc_now()
+    started, mark, clock = utc_now(), USAGE.mark(), perf_counter()
     history = history_for(store, user_id)
     cloud = is_cloud_backend(backend)          # the model chosen in the app, not only LLM_PROVIDER
     tools_backend = embedder or (local_backend() if cloud else backend)
@@ -643,7 +652,7 @@ def run_chat(message: str, store: TwinStore, packs: dict[str, Pack], user_id: st
                                  {"recursion_limit": AGENT_RECURSION_LIMIT})
     result = agent.result(state)
     log_result(store, user_id, message, result, started, current_results(ctx) if ctx.pack() else [])
-    reply = build_reply(result, ctx, passages, model_label)
+    reply = build_reply(result, ctx, passages, model_label, usage_summary(USAGE.since(mark)), perf_counter() - clock)
     store.add_chat_message(ChatMessage(user_id=user_id, role="assistant", content=reply.text, procedure_id=ctx.procedure_id,
                                        trace_id=reply.trace_id, details=reply.model_dump(exclude={"text"})))
     return reply

@@ -21,6 +21,7 @@ state, never the pages, unless the sidebar switch lets it read the documents.
 import argparse
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from hashlib import sha256
@@ -729,21 +730,83 @@ def fact_to_confirm(store: TwinStore, user_id: str, message: ChatMessage, fact: 
 
 
 def reply_footer(details: dict) -> None:
-    """Sources, the check by code and the reflection rounds of one reply, in one small line."""
+    """Sources, then "How I got this answer": the check by code, the agent's path as a graph, time and cost."""
     sources = details.get("sources", [])
     if sources:
         st.caption("Sources: " + " · ".join(f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]
                                             for s in sources))
-    note = REPLY_NOTES.get(details.get("status", ""), "")
-    model = f" · {details['model']}" if details.get("model") else ""
     rounds = details.get("reflections") or []
-    if rounds:
-        with st.expander(f"{note}{model} · reflection: {reflection_summary(rounds)}"):
-            for item in rounds:
-                for issue in item.get("issues", []):
-                    st.markdown(f"- *{item['by']}*: {issue}")
-    elif note or model:
-        st.caption(note + model)
+    parts = [REPLY_NOTES.get(details.get("status", ""), ""), details.get("model", ""), usage_line(details),
+             f"reflection: {reflection_summary(rounds)}" if rounds else ""]
+    title = " · ".join(part for part in parts if part)
+    if not (details.get("steps") or details.get("findings") or rounds):
+        if title:
+            st.caption(title)
+        return
+    with st.expander(f"How I got this answer · {title}", icon=":material/account_tree:"):
+        st.graphviz_chart(team_graph(details) if details.get("findings") else turn_graph(details))
+        for item in rounds:
+            for issue in item.get("issues", []):
+                st.markdown(f"- *{item['by']}*: {issue}")
+
+
+def usage_line(details: dict) -> str:
+    """'4.2 s · 1,234 tokens · $0.0021' for one reply (only the parts that are known)."""
+    parts = []
+    if details.get("seconds"):
+        parts.append(f"{details['seconds']:.1f} s")
+    if details.get("tokens") is not None:
+        parts.append(f"{details['tokens']:,} tokens")
+    if details.get("cost_usd") is not None:
+        parts.append(f"${details['cost_usd']:.4f}")
+    return " · ".join(parts)
+
+
+GRAPH_COLORS = {"ok": "#e6f4ea", "bad": "#fce8e6", "warn": "#fef7e0", "info": "#e8f0fe"}
+
+
+def dot_chain(nodes: list[tuple[str, str, str]], edges: list[tuple[str, str]] | None = None) -> str:
+    """A left-to-right Graphviz graph; nodes (id, label, color key) are chained in order unless edges are given."""
+    lines = ['digraph { rankdir=LR; bgcolor="transparent"; node [shape=box, style="rounded,filled", '
+             'fontname="Helvetica", fontsize=10, color="#9aa0a6"]; edge [color="#9aa0a6"];']
+    for node_id, label, color in nodes:
+        safe = label.replace('"', "'")
+        lines.append(f'{node_id} [label="{safe}", fillcolor="{GRAPH_COLORS[color]}", fontcolor="#202124"];')
+    pairs = edges if edges is not None else list(zip([n[0] for n in nodes], [n[0] for n in nodes][1:]))
+    lines += [f"{a} -> {b};" for a, b in pairs]
+    return "\n".join(lines + ["}"])
+
+
+def turn_graph(details: dict) -> str:
+    """One chat turn: Gate 0 → the agent's decisions (tools, drafts) → reflection rounds → Gate 1 → the reply."""
+    nodes = [("g0", "Gate 0\\ninput checked", "ok")]
+    for step in details.get("steps", []):
+        name = "draft answer" if step["action"] == "final_answer" else step["action"]
+        label = f"{step['step']}. {name}" + ("" if step["ok"] else "\\nrefused, model told why")
+        nodes.append((f"s{step['step']}", label, "ok" if step["ok"] else "bad"))
+    for number, item in enumerate(details.get("reflections") or [], start=1):
+        found = len(item.get("issues", []))
+        label = f"{item['by']}\\n" + (f"{found} problem(s) → rewritten" if found else "nothing to correct")
+        nodes.append((f"r{number}", label, "warn" if found else "ok"))
+    issues = details.get("gate_issues") or []
+    nodes.append(("g1", "Gate 1\\n" + ("passed" if not issues else f"{len(issues)} issue(s) left"), "warn" if issues else "ok"))
+    nodes.append(("out", RUN_LABELS.get(details.get("status", ""), "Reply"), "info"))
+    return dot_chain(nodes)
+
+
+def team_graph(details: dict) -> str:
+    """The full check: the orchestrator delegates sections to workers, then Gate 1 checks the synthesized answer."""
+    nodes = [("orch", "Orchestrator\\n(plans, delegates, synthesizes)", "info")]
+    edges = []
+    for number, finding in enumerate(details.get("findings", []), start=1):
+        label = (f"Worker: {finding['section']}\\n{finding['passed']} met · {finding['failed']} not met · "
+                 f"{finding['unknown']} unknown")
+        nodes.append((f"w{number}", label, "bad" if finding["failed"] else ("warn" if finding["unknown"] else "ok")))
+        edges += [("orch", f"w{number}"), (f"w{number}", "g1")]
+    issues = details.get("gate_issues") or []
+    nodes.append(("g1", "Gate 1\\n" + ("passed" if not issues else f"{len(issues)} issue(s) left"), "warn" if issues else "ok"))
+    nodes.append(("out", RUN_LABELS.get(details.get("status", ""), "Answer"), "info"))
+    return dot_chain(nodes, (edges or [("orch", "g1")]) + [("g1", "out")])
 
 
 def handle_prompt(store: TwinStore, ctx: ToolContext, pack: Pack | None, prompt) -> None:
@@ -1034,27 +1097,45 @@ def action_button(store: TwinStore, ctx: ToolContext, suggestion: Suggestion, ke
 
 def full_check_box(store: TwinStore, ctx: ToolContext) -> None:
     """The orchestrator with its workers checks every section; the answer is posted in the chat."""
-    st.caption("The orchestrator gives each section of the procedure to a worker, checks their findings and writes "
-               "one answer (Gate 1 verifies it). Slower than the chat.")
+    st.caption("The chat is one agent that answers your message. The deep check is the multi-agent pattern: the "
+               "orchestrator plans which sections to check and gives each to a worker agent (its own ReAct loop and "
+               "tools); then it synthesizes one answer, verified by Gate 1. Slower and more thorough; the team's graph "
+               "appears under the answer.")
     if st.button("Run a full check", icon=":material/groups:"):
         if run_locked(ctx.user_id, "The agent team is checking your file...", lambda: full_check(store, ctx)):
             st.rerun()
 
 
 def full_check(store: TwinStore, ctx: ToolContext) -> None:
-    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="user", content="🔍 Full check by the agent team",
+    """The orchestrator and its workers check every section; the answer and the team's graph go to the chat."""
+    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="user", content="🔍 Deep check by the agent team",
                                        procedure_id=ctx.procedure_id))
+    mark, clock = USAGE.mark(), time.perf_counter()
     result = orchestrator.run_agent(FULL_CHECK_GOAL, store, ctx.packs, ctx.user_id, ctx.today,
                                     agent_backend("team", provider(), *chosen_model()), outbox_dir=OUTBOX_DIR,
                                     tool_backend=document_backend(provider(), documents_cloud(), *chosen_model()))
     st.session_state.setdefault("results", {})[ctx.user_id] = {"goal": FULL_CHECK_GOAL,
                                                                "result": result.model_dump(mode="json")}
     text = (result.question or "") if result.status == "needs_user_input" else agent_text(result)
-    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="assistant", content=text, procedure_id=result.procedure_id,
-                                       trace_id=result.trace_id, details={"status": result.status,
-                                                                          "proposals": result.proposals,
-                                                                          "reflections": result.reflections,
-                                                                          "model": agent_model_label("team", provider(), *chosen_model())}))
+    usage = usage_summary(USAGE.since(mark))
+    details = {"status": result.status, "proposals": result.proposals, "reflections": result.reflections,
+               "model": agent_model_label("team", provider(), *chosen_model()), "llm_calls": result.llm_calls,
+               "gate_issues": [issue.model_dump() for issue in result.gate_issues],
+               "findings": finding_rows(ctx.pack(), result.findings), "seconds": round(time.perf_counter() - clock, 1),
+               "tokens": usage["input_tokens"] + usage["output_tokens"]
+               if usage["requests"] and usage["input_tokens"] is not None else None,
+               "cost_usd": usage["cost_usd"] if usage["cloud_requests"] else None}
+    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="assistant", content=text,
+                                       procedure_id=result.procedure_id, trace_id=result.trace_id, details=details))
+
+
+def finding_rows(pack: Pack | None, findings: list) -> list[dict]:
+    """One row per worker: its section and how many of the section's rules are met, not met, unknown."""
+    titles = {section.id: section.title for section in pack.procedure.sections} if pack else {}
+    return [{"section": titles.get(f.section_id, f.section_id),
+             **{key: sum(r.status == status for r in f.rule_results)
+                for key, status in (("passed", "pass"), ("failed", "fail"), ("unknown", "unknown"))}}
+            for f in findings]
 
 
 def agent_text(result) -> str:
@@ -1325,6 +1406,8 @@ def last_answer(last: dict | None) -> None:
         return
     result = last["result"]
     st.caption(f"Message: {last['goal']} · status: {result.get('status')} · model calls: {result.get('llm_calls', 0)}")
+    if not result.get("findings"):                   # a chat turn: its path as a graph
+        st.graphviz_chart(turn_graph(result))
     st.markdown("**ReAct steps** (decide → act → observe)")
     st.dataframe(step_rows(result), hide_index=True)
     rounds = result.get("reflections") or []

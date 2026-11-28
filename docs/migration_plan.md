@@ -720,3 +720,11 @@ message still says "Ask the user"; the tool list stays under 4,000 characters).
 
 New tests: `tests/test_planner.py`, `tests/test_app.py` (the Now box shows the agent's step and reason; locally it
 says "Ordered by code"). No expected value changed.
+
+**(3) The agent at work, visible.**
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/chat.py` | **adapt**: `ChatReply.seconds`, `tokens`, `cost_usd` (usage log of the turn; unknown when nothing was logged) | Each reply says what it cost. |
+| `app.py` | **adapt**: under each reply "How I got this answer" (status, model, time, tokens, cost, reflection) with a Graphviz graph of the turn (Gate 0 → tool calls → reflection rounds → Gate 1 → reply); the deep check posts the team's graph (orchestrator → one worker per section with its rule counts → Gate 1 → answer); Details → Last answer shows the graph too; the deep-check caption explains chat vs team | The path of the agent is the thing to show and explain. `st.graphviz_chart` is part of Streamlit (no new dependency). |
+
+New tests in `tests/test_app.py` and `tests/test_chat.py`. No expected value changed.
