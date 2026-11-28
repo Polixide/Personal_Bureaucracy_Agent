@@ -851,3 +851,15 @@ the first one is "Are you currently in Türkiye?" (same assertions on the click 
 | `app.py` | **adapt**: in Documents, each document has *Edit the values of this document*: every field the pack says it gives, with its current value (the user's correction, else the reading, else empty), editable in one form; changed or filled values are saved with `service.correct_document_field` (the user's value wins, the reading is kept) | Only values waiting for confirmation could be changed; a wrong confirmed reading or a value not read could not. |
 
 New test: `tests/test_app.py::test_every_value_of_a_document_can_be_corrected_or_filled_in_by_hand`.
+
+### 10.15 The interface of Marco's branch, on this engine (user request 2026-11-28)
+"The UI is terrible: as far as possible use the UI of feature/marco-integration-review without breaking anything."
+Marco's `src/ui/` is bound to his engine (section 10), so its look and layout were reproduced on our functions,
+after running his app and taking screenshots of it.
+
+| Module | Decision | Why |
+|---|---|---|
+| `app.py` | **adapt (layout and style)**: Marco's theme CSS (`THEME_CSS`, from his `src/ui/layout.py`): dark teal hero of the current official step (`case_hero`: step n of m, where you are, progress), a compact strip on the other views, the preparation stages as a numbered rail in the sidebar (`preparation_rail`) with *Open current step*, *Ask about this step*, *Checks and warnings*; views Overview / Documents / Checks & details / Evaluation with the selected one in light teal; the Overview puts *Now: your next step* (teal left border) beside *Ask about this step*; Documents in two columns (upload and the documents read with their values as a grid, editable; *Required for this procedure* on the right); a welcome hero before a procedure is chosen; content-hash file names shown as "uploaded file". | Same functions and controls underneath: every app test still passes without change. |
+
+Checked in Edge on a scratch Twin (welcome, overview, documents with a synthetic student certificate, the editor).
+

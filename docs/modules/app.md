@@ -18,6 +18,11 @@ has *How I got this answer* (`turn_graph`, `team_graph` drawn with `st.graphviz_
 
 Before a procedure is chosen, the page is the conversation alone.
 
+**Look (2026-11-28):** the interface of Marco's branch (`feature/marco-integration-review`) reproduced on these
+functions: the current official step in a dark teal hero (compact strip on the other views), the stages as a numbered
+rail in the sidebar with *Open current step* / *Ask about this step* / *Checks and warnings*, *Now: your next step*
+beside *Ask about this step*, and Documents in two columns with *Edit the values of this document* in each card.
+
 ## Where it sits in the flow
 `streamlit run app.py`. Each rerun opens the Twin at `config.DATABASE_PATH` (env `TWIN_DATABASE` overrides it).
 The Now box shows `briefing.build_briefing(...).steps[0]` (skipped steps move to the end, per session). Answers given

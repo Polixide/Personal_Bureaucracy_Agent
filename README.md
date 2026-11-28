@@ -140,7 +140,7 @@ python -m eval.chat_eval                 # the chat assistant on 8 typical messa
 ```
 
 ### The app
-The layout comes from Neda's interface; the agent, the Twin and the rules behind it are ours.
+The look comes from Marco's interface (`feature/marco-integration-review`), reproduced on our engine: the current step in a dark teal hero, the stages as a numbered rail in the sidebar, *Your next step* beside the assistant.
 - **Sidebar.** Your profile name (the same name continues where you left off), the procedure, the **AI model**
   (Local / OpenAI) with what leaves the computer, today's date, and *Reset* (clear the conversation, or delete the
   profile).

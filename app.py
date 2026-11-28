@@ -19,6 +19,7 @@ The sidebar chooses the model: Local (Ollama) or OpenAI (Claude too when its key
 state, never the pages, unless the sidebar switch lets it read the documents.
 """
 import argparse
+import re
 import sys
 import threading
 import time
@@ -67,8 +68,39 @@ UPLOAD_TYPES = list(ALLOWED_UPLOADS)
 STATUS_ICONS = {"pass": "✅", "fail": "❌", "unknown": "❔"}
 TOOL_ICONS = {"create_ics": ":material/event:", "draft_email": ":material/mail:", "fill_pdf": ":material/picture_as_pdf:",
               "build_checklist": ":material/checklist:"}
-VIEWS = {"assistant": ":material/forum: Assistant", "documents": ":material/description: Documents",
-         "details": ":material/tune: Details", "evaluation": ":material/monitoring: Evaluation"}
+VIEWS = {"assistant": ":material/space_dashboard: Overview", "documents": ":material/description: Documents",
+         "details": ":material/fact_check: Checks & details", "evaluation": ":material/monitoring: Evaluation"}
+# The look of Marco's interface (feature/marco-integration-review, src/ui/layout.py): a dark teal hero for the current
+# step, the preparation stages as a numbered rail in the sidebar, light teal for what is selected.
+THEME_CSS = """<style>
+.stMainBlockContainer { max-width: 80rem; }
+[data-testid="stAppDeployButton"] { display: none; }
+.st-key-case_hero, .st-key-welcome_hero {
+    background: linear-gradient(118deg, #142d44, #17606a); border-radius: 1.125rem;
+    padding: clamp(1rem, 3vw, 2rem);
+}
+.st-key-case_hero :is(h1,h2,h3,p,li,span,strong), .st-key-welcome_hero :is(h1,h2,h3,p,li,span,strong) { color: #f4fbfc; }
+.st-key-case_hero [data-testid="stCaptionContainer"] p, .st-key-welcome_hero [data-testid="stCaptionContainer"] p {
+    color: #d2eaf0; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.78rem;
+}
+.st-key-case_hero h1, .st-key-welcome_hero h1 { font-size: clamp(1.6rem, 3.6vw, 2.6rem); letter-spacing: -0.03em; line-height: 1.12; }
+.st-key-case_strip { background: #153b50; border-radius: 0.75rem; padding: 0.85rem 1.2rem; }
+.st-key-case_strip p, .st-key-case_strip strong { color: #f4fbfc; }
+.st-key-next_task { border-left: 3px solid #328980; padding-left: 0.4rem; }
+[data-testid="stBaseButton-segmented_controlActive"] { background: #d7f2ee; color: #123e42; border-color: #90cbc5; }
+.pba-journey { list-style: none; padding: 0; margin: 0.35rem 0 1rem; }
+.pba-journey li { align-items: center; display: flex; gap: 0.65rem; padding: 0.5rem; margin: 0 0 0.2rem;
+    font-size: 0.88rem; border-radius: 0.55rem; }
+.pba-journey li[aria-current="step"] { background: #d7f2ee; color: #123e42; font-weight: 650; }
+.pba-journey span { flex: 0 0 1.5rem; width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center;
+    border: 1px solid #83a4ac; border-radius: 50%; font-size: 0.77rem; }
+.pba-journey .pba-done span { background: #236a60; border-color: #236a60; color: white; }
+.pba-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    gap: 0.4rem 1rem; margin: 0.2rem 0 0.4rem; padding: 0; }
+.pba-values > div { min-width: 0; }
+.pba-values dt { font-size: 0.8rem; opacity: 0.8; }
+.pba-values dd { margin: 0.1rem 0 0; font-weight: 620; overflow-wrap: anywhere; }
+</style>"""
 CHECKLIST_ICONS = {"complete": ":green[:material/check_circle:]", "needs confirmation": ":orange[:material/rate_review:]",
                    "missing": ":gray[:material/radio_button_unchecked:]", "ambiguous": ":orange[:material/help:]"}
 CHECKLIST_LABELS = {"complete": "Ready", "needs confirmation": "Check the values", "missing": "Not uploaded yet",
@@ -97,6 +129,7 @@ LATEST_DATE = date(2100, 12, 31)
 BUSY_MESSAGE = "Still processing your last action. This page updates when it finishes."
 CHAT_SHOWN = 60          # messages in the scrolling window; older ones in an expander
 CHAT_HEIGHT = 600        # pixels: the chat window keeps this size and scrolls
+WELCOME_CHAT_HEIGHT = 340   # the first page: the welcome hero and the chat fit on one screen
 COMING_UP = 3            # steps shown under "Now"
 READY_SHOWN = 4
 MAX_CHOICE_BUTTONS = 5
@@ -483,7 +516,10 @@ def skip_step(key: str) -> None:
 
 # --------------------------------------------------------------- sidebar --
 def sidebar(store: TwinStore, packs: dict[str, Pack]) -> tuple[str, date]:
-    """Who you are and which procedure; demo settings are folded away. Returns (user id, today)."""
+    """Who you are, your preparation (the procedure page fills `rail`), the AI model and the settings.
+
+    Returns (user id, today).
+    """
     st.sidebar.markdown("### :material/badge: Personal Bureaucracy Agent")
     st.sidebar.caption("Your assistant for Turkish paperwork, one step at a time.")
     user_id = st.sidebar.text_input("Your profile name", value="demo-user",
@@ -491,6 +527,7 @@ def sidebar(store: TwinStore, packs: dict[str, Pack]) -> tuple[str, date]:
     if gate0.check_profile(user_id):                       # Gate 0: an empty or endless name
         st.sidebar.caption("Profile names have 1 to 60 characters: using demo-user.")
         user_id = "demo-user"
+    st.session_state["rail"] = st.sidebar.container()      # "Your preparation", filled by the procedure page
     model_choice()
     with st.sidebar.expander("Settings", icon=":material/settings:"):
         choose_procedure(store, packs, user_id)
@@ -632,30 +669,62 @@ def reset_box(store: TwinStore, user_id: str) -> None:
 
 
 # ------------------------------------------------------------- journey --
-def journey_bar(pack: Pack, results: list[RuleResult], briefing: Briefing) -> None:
-    """The official steps with "you are here", and one progress bar."""
+def preparation_rail(pack: Pack, results: list[RuleResult]) -> None:
+    """Sidebar: the official stages as a numbered rail (done, here, later) and the three shortcuts."""
+    rail = st.session_state.get("rail") or st.sidebar
+    rows = []
+    for number, (title, state) in enumerate(journey(pack, results), start=1):
+        attributes = ' aria-current="step"' if state == "now" else ' class="pba-done"' if state == "done" else ""
+        mark = "✓" if state == "done" else str(number)
+        rows.append(f'<li{attributes}><span aria-hidden="true">{mark}</span>{html_text(title)}</li>')
+    if rows:
+        rail.markdown("**Your preparation**")
+        rail.html('<ol class="pba-journey" aria-label="Preparation stages">' + "".join(rows) + "</ol>")
+    rail.button("Open current step", icon=":material/arrow_forward:", on_click=go_to, args=("assistant",))
+    rail.button("Ask about this step", icon=":material/chat:", on_click=go_to, args=("assistant",))
+    rail.button("Checks and warnings", icon=":material/fact_check:", on_click=go_to, args=("details",))
+
+
+def go_to(view: str) -> None:
+    """A sidebar shortcut: show this view on the next run."""
+    st.session_state["view"] = view
+
+
+def html_text(text: str) -> str:
+    """Text made safe for an HTML fragment."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def case_hero(pack: Pack, results: list[RuleResult], briefing: Briefing, compact: bool = False) -> None:
+    """The current official step in a dark teal hero: step n of m, where you are, one progress bar.
+
+    compact: one strip (the other views), so their content starts higher.
+    """
     states = journey(pack, results)
-    if states:
-        columns = st.columns(len(states))
-        for number, (column, (title, state)) in enumerate(zip(columns, states), start=1):
-            if state == "done":
-                column.markdown(f":green[:material/check_circle: {number}. {title}]")
-            elif state == "now":
-                column.markdown(f":blue[:material/radio_button_checked: **{number}. {title}**]  \n:blue[you are here]")
-            else:
-                column.markdown(f":gray[:material/radio_button_unchecked: {number}. {title}]")
-    total = max(briefing.documents_total, 1)
-    st.progress(briefing.documents_ready / total,
-                text=f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
-                     f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
+    current = next(((number, title) for number, (title, state) in enumerate(states, start=1) if state == "now"), None)
+    progress = (f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
+                f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
+    if compact:
+        with st.container(key="case_strip"):
+            step = f"Step {current[0]} of {len(states)} · {current[1]} · " if current is not None else ""
+            st.markdown(f"**{step}{briefing.where}** · {progress}")
+        return
+    with st.container(key="case_hero"):
+        st.caption(pack.procedure.title)
+        if current is not None:
+            st.markdown(f"**Step {current[0]} of {len(states)} · {current[1]}** · you are here")
+        st.title(briefing.where[:1].upper() + briefing.where[1:] if current is not None
+                 else "Every official step is ready")
+        total = max(briefing.documents_total, 1)
+        st.progress(briefing.documents_ready / total,
+                    text=f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
+                         f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
 
 
 # --------------------------------------------------------- view: assistant --
 def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, briefing: Briefing) -> None:
-    """The chat beside the Now box (one step at a time), what is ready, and what the agent can prepare."""
-    chat_side, plan_side = st.columns([3, 2], gap="large")
-    with chat_side:
-        chat_panel(store, ctx, view, opening_message(briefing), SUGGESTIONS)
+    """Your next step (planned by the agent) beside the assistant, then what is ready and what it can prepare."""
+    plan_side, chat_side = st.columns([2, 3], gap="large")
     with plan_side:
         plan = current_plan(ctx, briefing)
         steps = remaining_steps(plan.steps, st.session_state.get("skipped", []))
@@ -663,6 +732,9 @@ def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactVie
         coming_up(steps)
         ready_box(store, ctx.user_id)
         prepare_box(store, ctx, pack, view)
+    with chat_side:
+        st.markdown("#### :material/chat: Ask about this step")
+        chat_panel(store, ctx, view, opening_message(briefing), SUGGESTIONS)
 
 
 def opening_message(briefing: Briefing) -> str:
@@ -672,7 +744,8 @@ def opening_message(briefing: Briefing) -> str:
             "tell me something new, ask me to write an e-mail or set a reminder, or attach a document with **+**.")
 
 
-def chat_panel(store: TwinStore, ctx: ToolContext, view: FactView | None, opening: str, suggestions_: list[str]) -> None:
+def chat_panel(store: TwinStore, ctx: ToolContext, view: FactView | None, opening: str, suggestions_: list[str],
+               height: int = CHAT_HEIGHT) -> None:
     """The conversation in a scrolling window of fixed size, then the suggestions and the message box."""
     history = store.list_chat(ctx.user_id)
     unconfirmed = {fact.fact_id for fact in view.unconfirmed} if view is not None else set()
@@ -680,7 +753,7 @@ def chat_panel(store: TwinStore, ctx: ToolContext, view: FactView | None, openin
         with st.expander(f"Earlier messages ({len(history) - CHAT_SHOWN})"):
             for message in history[:-CHAT_SHOWN]:
                 st.markdown(f"**{'You' if message.role == 'user' else 'Assistant'}:** {message.content}")
-    with st.container(height=CHAT_HEIGHT, border=True, autoscroll=True):
+    with st.container(height=height, border=True, autoscroll=True):
         with st.chat_message("assistant", avatar=":material/support_agent:"):
             st.markdown(opening)
         for message in history[-CHAT_SHOWN:]:
@@ -908,8 +981,8 @@ def plan_note(plan: PlanResult) -> str:
 def now_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, steps: list[Step],
             plan: PlanResult | None = None) -> None:
     """The ONE next step of the plan, with the control it needs right here, and the agent's reason for it."""
-    with st.container(border=True):
-        st.markdown("#### :material/bolt: Now")
+    with st.container(border=True, key="next_task"):
+        st.markdown("#### :material/bolt: Now: your next step")
         if plan is not None and plan.summary:
             st.markdown(f"*{plan.summary}*")
         if not steps:
@@ -1204,16 +1277,35 @@ def save_answers(store: TwinStore, pack: Pack, user_id: str, values: dict) -> No
 
 # -------------------------------------------------------- view: documents --
 def view_documents(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView) -> None:
-    """Upload, then each document of the procedure with what was read from it."""
-    upload_form(store, ctx, pack)
+    """Left: upload, and every document read with its values (editable). Right: what this procedure requires."""
     documents = [document for document in store.list_documents(ctx.user_id) if document.status != "deleted"]
-    for spec in [s for s in pack.procedure.documents if not s.optional] + [s for s in pack.procedure.documents if s.optional]:
-        document_row(store, ctx, pack, view, spec, [d for d in documents if d.doc_type == spec.doc_type])
-    unknown = [d for d in documents if d.doc_type in (None, "unknown") or pack.document(d.doc_type) is None]
-    for document in unknown:
-        with st.container(border=True):
-            st.markdown(f"❔ **{Path(document.file_path).name}** · I could not tell which document this is.")
-            document_tools(store, ctx, pack, document)
+    specs = [s for s in pack.procedure.documents if not s.optional] + [s for s in pack.procedure.documents if s.optional]
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        st.markdown("#### Upload or review a document")
+        upload_form(store, ctx, pack)
+        for spec in specs:
+            mine = [d for d in documents if d.doc_type == spec.doc_type]
+            if mine:
+                document_row(store, ctx, pack, view, spec, mine)
+        for document in [d for d in documents if d.doc_type in (None, "unknown") or pack.document(d.doc_type) is None]:
+            with st.container(border=True):
+                st.markdown(f"❔ **{Path(document.file_path).name}** · I could not tell which document this is.")
+                document_tools(store, ctx, pack, document)
+    with right:
+        required_list(pack, view, documents, specs)
+
+
+def required_list(pack: Pack, view: FactView, documents: list[TwinDocument], specs: list[DocumentSpec]) -> None:
+    """Every document of the procedure with its status and the official source that asks for it."""
+    with st.container(border=True):
+        st.markdown("#### Required for this procedure")
+        for spec in specs:
+            status = document_status(pack, documents, view, spec.doc_type)
+            label = "Only if needed" if spec.optional and status == "missing" else CHECKLIST_LABELS[status]
+            st.markdown(f"{CHECKLIST_ICONS[status]} {spec.description} · :gray[{label}]")
+        st.caption("Ready means the document was read; values to check are confirmed in its card, with the "
+                   "official source that asks for it.")
 
 
 def upload_form(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
@@ -1246,14 +1338,15 @@ def document_row(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
 def document_body(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, document: TwinDocument) -> None:
     """What one uploaded document gave: values, values to check (with Confirm), notes; tools folded away."""
     observation = document.observation or {}
-    st.caption(" · ".join(part for part in (Path(document.file_path).name, pages_text(observation.get("pages", [])),
+    st.caption(" · ".join(part for part in (file_label(document.file_path), pages_text(observation.get("pages", [])),
                                             FOUND_BY.get(observation.get("found_by", ""), "")) if part))
     if document.processing_error:
         st.error(friendly_error(document.processing_error))
-    known = [f"{readable(field)}: **{shown_value(pack, field, fact.value)}**" for field, facts in sorted(view.sources.items())
+    known = [(readable(field).capitalize(), shown_value(pack, field, fact.value)) for field, facts in sorted(view.sources.items())
              for fact in facts if fact.source_ref == document.doc_id]
     if known:
-        st.markdown(" · ".join(known))
+        st.html('<dl class="pba-values">' + "".join(f"<div><dt>{html_text(name)}</dt><dd>{html_text(str(value))}</dd></div>"
+                                                     for name, value in known) + "</dl>")
     for fact in [fact for fact in view.unconfirmed if fact.source_ref == document.doc_id]:
         text, button = st.columns([4, 1], vertical_alignment="center")
         text.markdown(f":orange[:material/rate_review:] {readable(fact.field)}: "
@@ -1265,6 +1358,12 @@ def document_body(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView
         st.caption(f":material/info: {note}")
     edit_values_box(store, ctx, pack, view, document)
     document_tools(store, ctx, pack, document)
+
+
+def file_label(file_path: str) -> str:
+    """The file's name, or "uploaded file" for the content-hash names save_upload gives (they mean nothing)."""
+    name = Path(file_path).name
+    return "uploaded file" if re.fullmatch(r"[0-9a-f]{64}\.\w+", name) else name
 
 
 def document_values(pack: Pack, view: FactView, document: TwinDocument) -> dict[str, object]:
@@ -1654,8 +1753,12 @@ def tool_context(store: TwinStore, packs: dict[str, Pack], user_id: str, today: 
 
 def no_procedure_page(store: TwinStore, ctx: ToolContext) -> None:
     """Before a procedure is chosen: the chat finds the procedure, or answers from the web corpus."""
-    st.title("What do you want to do?")
-    chat_panel(store, ctx, None, WELCOME, FIRST_SUGGESTIONS)
+    with st.container(key="welcome_hero"):
+        st.caption("Personal Bureaucracy Agent")
+        st.title("What do you want to do?")
+        st.write("Tell me your goal in your own words: I find the procedure, tell you what to upload, read your "
+                 "documents and guide you step by step.")
+    chat_panel(store, ctx, None, WELCOME, FIRST_SUGGESTIONS, height=WELCOME_CHAT_HEIGHT)
     st.caption("Procedures with a full checklist: " + "; ".join(pack_label(p) for p in ctx.packs.values())
                + ". For anything else the assistant answers from official pages, without checking your documents.")
 
@@ -1665,14 +1768,14 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
     view = ctx.view()
     results = evaluate_rules(pack, view.fact_map())
     briefing = build_briefing(pack, store.list_documents(ctx.user_id), store.list_proposals(ctx.user_id), view, results)
-    st.markdown(f"## {pack.procedure.title}")
-    procedure_banner(store, ctx.user_id, pack)
-    if pack.procedure.status == "unverified":
-        st.warning("The rules of this procedure are not verified yet. Check every result with the official office.")
-    journey_bar(pack, results, briefing)
+    preparation_rail(pack, results)
     chosen = st.segmented_control("View", list(VIEWS), format_func=VIEWS.get, key="view",
                                   default=None if "view" in st.session_state else "assistant",
                                   label_visibility="collapsed") or "assistant"
+    case_hero(pack, results, briefing, compact=chosen != "assistant")
+    procedure_banner(store, ctx.user_id, pack)
+    if pack.procedure.status == "unverified":
+        st.warning("The rules of this procedure are not verified yet. Check every result with the official office.")
     if chosen == "assistant":
         view_assistant(store, ctx, pack, view, briefing)
     elif chosen == "documents":
@@ -1686,6 +1789,7 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
 def main() -> None:
     """Build the page: sidebar, then the waiting banner, the no-procedure page or the procedure page."""
     st.set_page_config(page_title="Personal Bureaucracy Agent", page_icon=":material/badge:", layout="wide")
+    st.html(THEME_CSS)
     packs = load_all_packs()
     with TwinStore(DATABASE_PATH) as store:
         user_id, today = sidebar(store, packs)
