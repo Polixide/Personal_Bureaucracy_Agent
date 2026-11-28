@@ -343,6 +343,22 @@ def test_finding_rows_count_each_workers_rules():
     assert row["failed"] == 1 and row["unknown"] == 1 and row["passed"] == 0 and row["section"] != "passport_photo"
 
 
+def test_the_evaluation_view_scores_the_session_and_runs_the_offline_evaluation(page_env):
+    seed(page_env)
+    now = datetime.now(timezone.utc)
+    with TwinStore(page_env) as store:
+        store.log_run(RunRecord(trace_id="t1", user_id="demo-user", procedure_id="ikamet_first", goal="g",
+                                status="answered", llm_calls=2, repairs=1, started_at=now, finished_at=now))
+    page = run_page("evaluation")
+    assert not page.exception
+    metrics = {m.label: m.value for m in page.metric}
+    assert metrics["Agent answers"] == "1" and metrics["Repaired by reflection"] == "1"
+    page = widget(page.button, "Run the offline evaluation").click().run()
+    assert not page.exception and len(page.dataframe) == 2
+    assert any("10/10 goals" in c.value for c in page.caption)
+    assert any(e.label.startswith("Agent vs baselines") for e in page.expander)
+
+
 def test_empty_twin_opens_the_chat_with_a_welcome(page_env):
     page = run_page()
     assert not page.exception

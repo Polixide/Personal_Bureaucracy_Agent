@@ -235,3 +235,10 @@ def test_each_reply_carries_its_time_and_token_count(store):
     reply, _ = chat(store, [d("final_answer", {"summary": "Your passport ends too early.",
                                                 "claims": [{"rule_id": "R006", "status": "fail"}]})])
     assert reply.seconds >= 0 and reply.tokens is None and reply.cost_usd is None    # a scripted model reports none
+
+
+def test_field_names_in_a_reply_are_written_as_words(store):
+    seed(store, PASSPORT_TOO_SHORT)
+    reply, _ = chat(store, [d("final_answer", {"summary": "Please give your program_start_date and `passport_expiry_date`.",
+                                                "claims": [{"rule_id": "R006", "status": "fail"}]})])
+    assert "program start date" in reply.text and "passport expiry date" in reply.text and "_" not in reply.text

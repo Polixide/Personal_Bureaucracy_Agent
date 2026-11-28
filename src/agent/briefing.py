@@ -16,6 +16,7 @@ an upload step instead.
 The assistant (src/agent/chat.py) explains this plan in plain words and answers questions about it. Without
 the model, `briefing_markdown` is the answer, so the user always has the plan.
 """
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -35,6 +36,16 @@ StepKind = Literal["decide", "fix", "confirm", "upload", "answer", "improve", "t
 def readable(name: str) -> str:
     """'passport_expiry_date' -> 'passport expiry date'."""
     return name.replace("_", " ")
+
+
+def plain_words(text: str, pack: Pack | None) -> str:
+    """The pack's field names written as words ('program_start_date' -> 'program start date') in a model's text."""
+    if pack is None:
+        return text
+    for spec in sorted(pack.procedure.fields, key=lambda s: -len(s.name)):     # longest first
+        if "_" in spec.name:
+            text = re.sub(r"`?\b" + re.escape(spec.name) + r"\b`?", readable(spec.name), text)
+    return text
 
 
 def field_question(pack: Pack, field: str) -> str:

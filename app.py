@@ -38,7 +38,7 @@ from src.agent.planner import PlanResult, agent_plan, plan_key
 from src.agent.actions import Suggestion, suggestions
 from src.agent.briefing import (OPEN_PROPOSALS, ORIGIN_WORDS, Briefing, Step, askable_fields, build_briefing,
                                 checklist_rows, count_status, document_status, documents_for, field_question,
-                                in_section, missing_fields, readable, user_results, user_sections)
+                                in_section, missing_fields, plain_words, readable, user_results, user_sections)
 from src.agent.chat import review_enabled, run_chat
 from src.llm import (USAGE, add_model_arguments, agent_backend, agent_model_label, chosen, document_backend,
                      document_model_label, documents_in_cloud, is_cloud, local_backend, missing_key,
@@ -68,7 +68,7 @@ STATUS_ICONS = {"pass": "✅", "fail": "❌", "unknown": "❔"}
 TOOL_ICONS = {"create_ics": ":material/event:", "draft_email": ":material/mail:", "fill_pdf": ":material/picture_as_pdf:",
               "build_checklist": ":material/checklist:"}
 VIEWS = {"assistant": ":material/forum: Assistant", "documents": ":material/description: Documents",
-         "details": ":material/tune: Details"}
+         "details": ":material/tune: Details", "evaluation": ":material/monitoring: Evaluation"}
 CHECKLIST_ICONS = {"complete": ":green[:material/check_circle:]", "needs confirmation": ":orange[:material/rate_review:]",
                    "missing": ":gray[:material/radio_button_unchecked:]", "ambiguous": ":orange[:material/help:]"}
 CHECKLIST_LABELS = {"complete": "Ready", "needs confirmation": "Check the values", "missing": "Not uploaded yet",
@@ -1116,7 +1116,8 @@ def full_check(store: TwinStore, ctx: ToolContext) -> None:
                                     tool_backend=document_backend(provider(), documents_cloud(), *chosen_model()))
     st.session_state.setdefault("results", {})[ctx.user_id] = {"goal": FULL_CHECK_GOAL,
                                                                "result": result.model_dump(mode="json")}
-    text = (result.question or "") if result.status == "needs_user_input" else agent_text(result)
+    text = plain_words((result.question or "") if result.status == "needs_user_input" else agent_text(result),
+                       ctx.pack())
     usage = usage_summary(USAGE.since(mark))
     details = {"status": result.status, "proposals": result.proposals, "reflections": result.reflections,
                "model": agent_model_label("team", provider(), *chosen_model()), "llm_calls": result.llm_calls,
@@ -1300,6 +1301,88 @@ def run_extraction(store: TwinStore, ctx: ToolContext, doc_id: str, doc_type: st
         raise ValueError(observation.error or "The document could not be read")
     ids = [row["doc_id"] for row in observation.output["documents"]]
     return [document for document in (store.get_document(ctx.user_id, i) for i in ids) if document is not None]
+
+
+# ------------------------------------------------------- view: evaluation --
+MEASURED_REPORTS = [
+    ("Agent vs baselines (A static checklist, B single LLM, D our agent)", "docs/eval_results.md"),
+    ("Retrieval: keyword vs embedding vs hybrid", "docs/eval_rag_compare.md"),
+    ("Live agent on the Kimlik packs (qwen3:4b)", "docs/eval_live_tc_kimlik_first.md"),
+    ("The chat assistant on 8 typical messages", "docs/eval_chat.md"),
+    ("Reading documents (13 files with known values)", "docs/eval_documents.md"),
+    ("Procedure routing (38 goals)", "docs/eval_routing.md"),
+    ("Speed of each part", "docs/eval_speed.md"),
+    ("Definition of every metric", "docs/metrics.md")]
+
+
+def view_evaluation(store: TwinStore, ctx: ToolContext) -> None:
+    """For the examiner: this session's numbers, an evaluation run on the spot, and the measured reports."""
+    st.markdown("#### This session")
+    session_scorecard(store, ctx.user_id)
+    st.markdown("#### Run the evaluation now")
+    offline_evaluation_box(ctx)
+    st.markdown("#### Measured results")
+    for title, path in MEASURED_REPORTS:
+        file = PROJECT_ROOT / path
+        if file.is_file():
+            with st.expander(title):
+                st.markdown(file.read_text(encoding="utf-8"))
+    st.caption("With a key, measure the cloud model on the same cases: `python -m eval.run_eval --live --provider "
+               "openai --k 1`, `python -m eval.chat_eval --provider openai`, `python -m eval.document_eval "
+               "--provider openai` (see docs/metrics.md).")
+
+
+def session_scorecard(store: TwinStore, user_id: str) -> None:
+    """This profile's agent runs (from the Twin's run log) and the model usage since the app started."""
+    runs = store.list_runs(user_id)
+    if not runs:
+        st.caption("No agent run in this profile yet: ask the assistant something, or run the deep check.")
+        return
+    answered = [r for r in runs if r.status == "answered"]
+    first_try = sum(r.repairs == 0 for r in answered)
+    seconds = [(r.finished_at - r.started_at).total_seconds() for r in runs]
+    row1, row2 = st.columns(4), st.columns(4)
+    row1[0].metric("Agent answers", len(runs))
+    row1[1].metric("Passed Gate 1 at the first try", f"{first_try}/{len(runs)}")
+    row1[2].metric("Repaired by reflection", sum(r.repairs > 0 for r in answered))
+    row1[3].metric("Plan written by code (fallback)", sum(r.fallback_used for r in runs))
+    row2[0].metric("Model calls per answer", f"{sum(r.llm_calls for r in runs) / len(runs):.1f}")
+    row2[1].metric("Seconds per answer", f"{sum(seconds) / len(seconds):.1f}")
+    usage = usage_summary(USAGE.since(0))
+    row2[2].metric("Tokens (since the app started)", "n/a" if usage["input_tokens"] is None
+                   else f"{usage['input_tokens'] + usage['output_tokens']:,}")
+    row2[3].metric("Estimated cloud cost", "n/a" if usage["cost_usd"] is None else f"${usage['cost_usd']:.4f}")
+
+
+def offline_evaluation_box(ctx: ToolContext) -> None:
+    """Every pack scenario through the static checklist (A) and the agent's pipeline (D), here and now."""
+    st.caption("Offline: the agent's pipeline (tools, rules, Gate 1, Twin) runs with a scripted rule-following "
+               "policy instead of a model, so it takes seconds and costs nothing. It measures the system, not the "
+               "model; the live results are below.")
+    if st.button("Run the offline evaluation", icon=":material/play_arrow:", key="run_offline_eval"):
+        with st.spinner("Running every scenario of every procedure..."):
+            st.session_state["offline_eval"] = offline_evaluation(ctx.packs)
+    outcome = st.session_state.get("offline_eval")
+    if outcome is None:
+        return
+    st.dataframe(outcome["systems"], hide_index=True)
+    st.dataframe([outcome["behaviour"]], hide_index=True)
+    st.caption(f"Procedure identification: {outcome['identified']} · memory across sessions: {outcome['memory']}")
+
+
+def offline_evaluation(packs: dict[str, Pack]) -> dict:
+    """eval.run_eval with k = 1 and the scripted policy, as small tables for the page."""
+    from eval.metrics import agent_behaviour, system_row
+    from eval.policy import RuleFollowingPolicy
+    from eval.run_eval import evaluate
+    outcome = evaluate(packs, RuleFollowingPolicy(), k=1, live=False)
+    runs = outcome["runs"]
+    identified = outcome["identification"]
+    memory = outcome["memory"]
+    return {"systems": [system_row(name, [r for r in runs if r.system == name]) for name in ("A", "D")],
+            "behaviour": agent_behaviour([r for r in runs if r.system == "D"]),
+            "identified": f"{sum(item['ok'] for item in identified)}/{len(identified)} goals",
+            "memory": f"{sum(check.ok for check in memory)}/{len(memory)} checks"}
 
 
 # ---------------------------------------------------------- view: details --
@@ -1506,6 +1589,8 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
         view_assistant(store, ctx, pack, view, briefing)
     elif chosen == "documents":
         view_documents(store, ctx, pack, view)
+    elif chosen == "evaluation":
+        view_evaluation(store, ctx)
     else:
         view_details(store, ctx, pack, view, results)
 

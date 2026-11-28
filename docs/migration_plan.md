@@ -728,3 +728,11 @@ says "Ordered by code"). No expected value changed.
 | `app.py` | **adapt**: under each reply "How I got this answer" (status, model, time, tokens, cost, reflection) with a Graphviz graph of the turn (Gate 0 → tool calls → reflection rounds → Gate 1 → reply); the deep check posts the team's graph (orchestrator → one worker per section with its rule counts → Gate 1 → answer); Details → Last answer shows the graph too; the deep-check caption explains chat vs team | The path of the agent is the thing to show and explain. `st.graphviz_chart` is part of Streamlit (no new dependency). |
 
 New tests in `tests/test_app.py` and `tests/test_chat.py`. No expected value changed.
+
+**(4) An Evaluation view for the examiner, and plainer words.**
+| Module | Decision | Why |
+|---|---|---|
+| `app.py` | **adapt**: fourth view *Evaluation*: this profile's numbers from the Twin's run log (answers, passed Gate 1 at the first try, repaired by reflection, fallback, model calls and seconds per answer, tokens and cost since start); a button that runs the offline evaluation on the spot (`eval.run_eval.evaluate`, k = 1, about 2 s: A vs D tables, agent behaviour, procedure identification, memory checks); every measured report of `docs/` and `docs/metrics.md` | The professor can see and re-run the measurements inside the app. |
+| `src/agent/briefing.py`, `src/agent/chat.py`, `app.py` | **adapt**: `plain_words` writes the pack's field names as words in the chat replies and the deep check's answer | A live GPT reply said "program_start_date". |
+
+New tests: `tests/test_app.py` (Evaluation view), `tests/test_chat.py` (plain words). No expected value changed.

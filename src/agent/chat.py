@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from config import (AGENT_RECURSION_LIMIT, CHAT_HISTORY_TURNS, CHAT_MAX_REPAIRS, CHAT_MAX_STEPS, CORPUS_MIN_SCORE,
                     CORPUS_TOP_K, MAX_NEXT_ACTIONS, OUTBOX_DIR, RAG_TOP_K, SELF_REVIEW)
 from src.agent.answer import FINAL_ACTION, SUMMARY_MAX_CHARS, AgentResult, Decision, FinalAnswer, decision_schema
-from src.agent.briefing import Briefing, briefing_markdown, build_briefing, state_for_model
+from src.agent.briefing import Briefing, briefing_markdown, build_briefing, plain_words, state_for_model
 from src.agent.fallback import follow_goal, no_procedure_answer
 from src.agent import gate1
 from src.agent.actions import suggestions
@@ -613,7 +613,7 @@ def build_reply(result: AgentResult, ctx: ToolContext, passages: list[Hit], mode
     """What the chat view shows for one finished turn: text, checks, sources, facts, reflection rounds, cost."""
     measured = bool(usage.get("requests")) and usage.get("input_tokens") is not None   # no logged request: unknown
     tokens = usage["input_tokens"] + usage["output_tokens"] if measured else None
-    return ChatReply(text=reply_text(result), status=result.status, trace_id=result.trace_id,
+    return ChatReply(text=plain_words(reply_text(result), ctx.pack()), status=result.status, trace_id=result.trace_id,
                      procedure_id=ctx.procedure_id, sources=reply_sources(ctx.pack(), result.answer, passages),
                      facts=recorded_facts(ctx, result), proposals=result.proposals,
                      steps=[step.model_dump(mode="json") for step in result.steps], llm_calls=result.llm_calls,
