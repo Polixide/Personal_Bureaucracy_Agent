@@ -1,0 +1,46 @@
+# `src/agent/planner.py` — the agent plans the next steps
+
+## What it does
+The model decides the order of the user's next steps and explains each one; code makes sure every step is real. The
+app's *Now* box shows the step the agent chose first, with the agent's words ("say"), its reason ("Why now") and
+who planned it.
+
+## Where it sits in the flow
+```
+Twin ─► briefing.plan_steps (code: candidate steps) ─► planner (model: order + why + say) ─► checks (code) ─► Now box
+```
+`app.current_plan` calls `agent_plan(backend, briefing, gate, model_label)` when planning is on
+(`AGENT_PLANNING`: "auto" = on with a cloud model). The result is cached per profile with `plan_key`, so the model
+is asked again only when the candidate steps or the model change, not on every page reload. Skipped steps still go
+to the end (`remaining_steps`).
+
+## Inputs and outputs
+Input: the `Briefing` (state for the model, without the code's own order) and its candidate steps with opaque ids:
+```json
+{"CANDIDATES": [{"id": "S1", "kind": "fix", "do": "Fix: The passport must be valid 60 days beyond the permit"},
+                {"id": "S3", "kind": "upload", "do": "Upload your Student certificate", "detail": "It gives: ..."}]}
+```
+Model output (`AgentPlan`, schema-constrained, one retry):
+```json
+{"summary": "Your passport ends too early; fix that first.",
+ "steps": [{"id": "S1", "why": "It blocks the application.", "say": "Your passport must be renewed first."}]}
+```
+Output: `PlanResult(steps=[Step(..., why, say, by="agent"), ...rest in code order], summary, by="agent", model)`.
+
+## Why it is built this way
+- **LLM proposes, code verifies.** Candidates come from the rules and the Twin, so the model cannot invent a step,
+  a document or a deadline. Unknown ids and repeats are dropped; the model's words pass Gate 1's text checks (no
+  "submitted / approved", no invented date or rule id) or are replaced by the code's title.
+- **Nothing is lost and nothing breaks.** Steps the model did not pick follow in the code's order. If the model
+  fails (bad output, timeout, request cap), the plan is the code's order and the app says "Ordered by code".
+- **Off by default with the local model.** On the 4 GB GPU one planning call takes 15-40 s; with a cloud model
+  it is one short call when the case changes. `AGENT_PLANNING=1` switches it on locally.
+
+## How to test it
+```
+python -m pytest -q tests/test_planner.py tests/test_app.py -k "planner or now_box or ordered_by_code"
+```
+
+## Known limits
+- The model orders at most `PLAN_MAX_STEPS` (5) of the first `PLAN_CANDIDATES` (12) candidates.
+- Gate 1's text checks are English patterns, like the rest of Gate 1.

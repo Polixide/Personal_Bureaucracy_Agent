@@ -28,10 +28,12 @@ from pathlib import Path
 
 import streamlit as st
 
-from config import (CHAT_MAX_REPAIRS, CHAT_MAX_STEPS, CLOUD_MAX_REQUESTS, CLOUD_PRICES_AS_OF, DATABASE_PATH,
+from config import (AGENT_PLANNING, CHAT_MAX_REPAIRS, CHAT_MAX_STEPS, CLOUD_MAX_REQUESTS, CLOUD_PRICES_AS_OF, DATABASE_PATH,
                     DOCUMENT_PROVIDER, EMBED_MODEL, LLM_PROVIDER, MAX_REPAIRS, MAX_STEPS, OUTBOX_DIR, PROJECT_ROOT,
                     PROVIDER_LABELS, UPLOAD_DIR, UPLOAD_TYPES as ALLOWED_UPLOADS, WORKER_STEPS)
 from src.agent import gate0, orchestrator
+from src.agent.gate1 import build_gate_context
+from src.agent.planner import PlanResult, agent_plan, plan_key
 from src.agent.actions import Suggestion, suggestions
 from src.agent.briefing import (OPEN_PROPOSALS, ORIGIN_WORDS, Briefing, Step, askable_fields, build_briefing,
                                 checklist_rows, count_status, document_status, documents_for, field_question,
@@ -108,9 +110,10 @@ every value against the page and keeps it as a *fact* of your Digital Twin. The 
 (`src/rules.py`) evaluates every requirement with three-valued logic: pass, fail, or unknown (information missing).
 No model decides whether a rule is met, and no model computes a date.
 
-**2. The plan is built by code** (`src/agent/briefing.py`) and shown one step at a time in the *Now* box: approve
-what the agent prepared, fix what fails, check what the models were not sure about, upload what is missing, answer
-the questions, then the next official step.
+**2. The agent plans the next steps** (`src/agent/planner.py`). Code lists what can be done from your case
+(`src/agent/briefing.py`: approve, fix, check, upload, answer, try the next official step); the agent chooses the
+order, says why and how to start, and code checks that every step exists and that its words pass Gate 1. The *Now*
+box shows one step at a time with the agent's reason. Without a usable model the order is the code's, and it says so.
 
 **3. The assistant is a ReAct agent** (`src/agent/chat.py`, on the LangGraph graph of `src/agent/orchestrator.py`):
 *decide* (the model picks one tool and its arguments, validated with Pydantic) → *act* (code runs the tool) →
@@ -261,10 +264,10 @@ def step_key(step: Step) -> str:
     return f"{step.kind}:{step.ref}"
 
 
-def remaining_steps(briefing: Briefing, skipped: list[str]) -> list[Step]:
+def remaining_steps(steps: list[Step], skipped: list[str]) -> list[Step]:
     """The plan without the steps the user skipped for now (skipped ones come back at the end)."""
-    kept = [step for step in briefing.steps if step_key(step) not in skipped]
-    return kept + [step for step in briefing.steps if step_key(step) in skipped]
+    kept = [step for step in steps if step_key(step) not in skipped]
+    return kept + [step for step in steps if step_key(step) in skipped]
 
 
 def journey(pack: Pack, results: list[RuleResult]) -> list[tuple[str, str]]:
@@ -653,8 +656,9 @@ def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactVie
     with chat_side:
         chat_panel(store, ctx, view, opening_message(briefing), SUGGESTIONS)
     with plan_side:
-        steps = remaining_steps(briefing, st.session_state.get("skipped", []))
-        now_box(store, ctx, pack, view, steps)
+        plan = current_plan(ctx, briefing)
+        steps = remaining_steps(plan.steps, st.session_state.get("skipped", []))
+        now_box(store, ctx, pack, view, steps, plan)
         coming_up(steps)
         ready_box(store, ctx.user_id)
         prepare_box(store, ctx, pack, view)
@@ -791,16 +795,56 @@ def read_in_chat(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, cont
 
 
 # ------------------------------------------------------------- now box --
-def now_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, steps: list[Step]) -> None:
-    """The ONE next step of the plan, with the control it needs right here."""
+def planning_enabled() -> bool:
+    """AGENT_PLANNING: "1" on, "0" off, "auto" on with a cloud model (with Ollama it costs 15-40 s per change)."""
+    return AGENT_PLANNING == "1" or (AGENT_PLANNING == "auto" and is_cloud(provider()))
+
+
+def current_plan(ctx: ToolContext, briefing: Briefing) -> PlanResult:
+    """The steps in the order the agent chose. Asked again only when the case or the model changes."""
+    if not planning_enabled():
+        return PlanResult(steps=briefing.steps)
+    label = agent_model_label("chat", provider(), *chosen_model())
+    key = plan_key(briefing, label)
+    cached = st.session_state.setdefault("plans", {}).get(ctx.user_id)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    with st.spinner("The agent is planning your next steps..."):
+        plan = agent_plan(agent_backend("chat", provider(), *chosen_model()), briefing, build_gate_context(ctx), label)
+    st.session_state["plans"][ctx.user_id] = (key, plan)
+    return plan
+
+
+def plan_note(plan: PlanResult) -> str:
+    """Who ordered the plan, for the Now box."""
+    if plan.by == "agent":
+        return f":material/smart_toy: Planned by the agent ({plan.model}), checked by code"
+    if plan.error:
+        return ":material/rule: Ordered by code: the agent could not plan this time"
+    if not planning_enabled():
+        return ":material/rule: Ordered by code (with a cloud model the agent plans; AGENT_PLANNING=1 for the local one)"
+    return ":material/rule: Ordered by code"
+
+
+def now_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, steps: list[Step],
+            plan: PlanResult | None = None) -> None:
+    """The ONE next step of the plan, with the control it needs right here, and the agent's reason for it."""
     with st.container(border=True):
         st.markdown("#### :material/bolt: Now")
+        if plan is not None and plan.summary:
+            st.markdown(f"*{plan.summary}*")
         if not steps:
             st.success("Nothing to do right now. Ask the assistant what comes next, or wait for the office.")
             return
         step = steps[0]
         st.caption(f"{KIND_WORDS[step.kind]} · {len(steps)} step{'' if len(steps) == 1 else 's'} left")
+        if step.say:
+            st.markdown(f":material/smart_toy: {step.say}")
         STEP_VIEWS[step.kind](store, ctx, pack, view, step)
+        if step.why:
+            st.caption(f"Why now: {step.why}")
+        if plan is not None:
+            st.caption(plan_note(plan))
 
 
 def decide_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:

@@ -37,6 +37,14 @@ MAX_NEXT_ACTIONS = 5
 OBSERVATION_MAX_CHARS = 6000   # tool observations are cut to this size before the model sees them
 AGENT_RECURSION_LIMIT = 100    # LangGraph node visits per run (well above MAX_STEPS + repairs)
 
+# ------------------------------------------------------------- planning --
+# The agent orders the next steps (src/agent/planner.py): code lists the candidates, the model picks the order and
+# says why, code checks the ids and the words. "auto": on with a cloud model (one call when the case changes), off
+# with Ollama (15-40 s more on the 4 GB GPU); "1" on, "0" off.
+AGENT_PLANNING = os.getenv("AGENT_PLANNING", "auto").strip().lower()
+PLAN_CANDIDATES = 12     # steps shown to the model
+PLAN_MAX_STEPS = 5       # steps it may order
+
 # ---------------------------------------------------------------- Gate 0 --
 # What the user sends is checked by code before any model call or Twin write (src/agent/gate0.py).
 UPLOAD_TYPES = ("pdf", "txt", "jpg", "jpeg", "png")

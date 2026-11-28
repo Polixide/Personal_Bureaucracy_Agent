@@ -221,6 +221,9 @@ class Step(BaseModel):
     title: str
     ref: str
     detail: str = ""
+    why: str = ""        # the agent's reason for this step now (src/agent/planner.py); "" when code ordered it
+    say: str = ""        # the agent's words to start the step
+    by: str = "code"     # who put the step in this position: "agent" or "code"
 
 
 class Briefing(BaseModel):

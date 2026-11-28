@@ -276,6 +276,32 @@ def test_each_document_names_the_official_source_that_asks_for_it():
     assert [source.source_id for source in app.document_sources(IKAMET, spec)] == ["SAB_EXCHANGE_CURRENT"]
 
 
+def test_the_now_box_shows_the_step_the_agent_chose_and_why(page_env, monkeypatch):
+    import src.llm as llm
+    from tests.fakes import ScriptedBackend
+    seed(page_env, passport_expiry_date="2027-07-15", requested_permit_end_date="2027-06-01")
+    plan = {"summary": "Your passport is the main problem.",
+            "steps": [{"id": "S2", "why": "It answers several questions at once.", "say": "Let us start here."}]}
+    monkeypatch.setattr(config, "AGENT_PLANNING", "1")
+    def fake_backend(*args, **kwargs):
+        backend = ScriptedBackend([plan])
+        backend.model, backend.effort = "fake-model", ""
+        return backend
+    monkeypatch.setattr(llm, "agent_backend", fake_backend)
+    page = run_page()
+    assert not page.exception
+    assert any("Your passport is the main problem." in m.value for m in page.markdown)
+    assert any("Why now: It answers several questions at once." in c.value for c in page.caption)
+    assert any("Planned by the agent" in c.value for c in page.caption)
+
+
+def test_with_the_local_model_the_plan_is_ordered_by_code_and_says_so(page_env):
+    seed(page_env, passport_expiry_date="2027-07-15", requested_permit_end_date="2027-06-01")
+    page = run_page()
+    assert not page.exception
+    assert any("Ordered by code" in c.value for c in page.caption)
+
+
 def test_empty_twin_opens_the_chat_with_a_welcome(page_env):
     page = run_page()
     assert not page.exception

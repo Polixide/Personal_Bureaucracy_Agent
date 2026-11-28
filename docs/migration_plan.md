@@ -709,3 +709,14 @@ chooses before the agent"; replaced by `test_the_agent_chooses_the_procedure_and
 `test_the_agent_may_pick_a_procedure_the_ranking_did_not_choose` and
 `test_without_the_model_the_goal_still_chooses_the_procedure`. `tests/test_tools.py` unchanged (the ambiguity
 message still says "Ask the user"; the tool list stays under 4,000 characters).
+
+**(2) The agent plans the next steps.**
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/planner.py` | **new**: the model orders code's candidate steps (opaque ids), with `why` and `say`; code drops unknown ids and repeats, checks the words with Gate 1's text checks, keeps the rest in code order, falls back to the code order | The plan was a fixed priority order written in code; now the agent decides it, and code verifies. |
+| `src/agent/briefing.py` | **adapt**: `Step.why`, `Step.say`, `Step.by` | The agent's reason and words travel with the step. |
+| `app.py` | **adapt**: `current_plan` (cached per profile by `plan_key`), the Now box shows the agent's sentence, "Why now" and who planned; "How it works" item 2 rewritten | One model call per change of the case, not per page reload. |
+| `config.py` | `AGENT_PLANNING` (auto: on with a cloud model), `PLAN_CANDIDATES`, `PLAN_MAX_STEPS` | Locally a planning call costs 15-40 s. |
+
+New tests: `tests/test_planner.py`, `tests/test_app.py` (the Now box shows the agent's step and reason; locally it
+says "Ordered by code"). No expected value changed.
