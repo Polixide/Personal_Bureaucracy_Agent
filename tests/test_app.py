@@ -257,6 +257,25 @@ def test_invalid_terminal_options_are_reported_and_ignored(page_env, monkeypatch
     assert any("terminal options" in warning.value for warning in page.warning)
 
 
+def test_the_page_says_who_chose_the_procedure_and_offers_a_way_out(page_env):
+    from src.twin.models import Event
+    seed(page_env)
+    with TwinStore(page_env) as store:
+        store.add_event(Event(user_id="demo-user", procedure_id="ikamet_first", kind="procedure_selected",
+                              direction="internal", payload={"reason": "you are an exchange student", "by": "agent"}))
+    page = run_page()
+    assert not page.exception
+    assert any("Chosen by the agent" in c.value and "exchange student" in c.value for c in page.caption)
+    widget(page.button, "Not this one").click().run()
+    with TwinStore(page_env) as store:
+        assert store.active_procedure("demo-user") is None
+
+
+def test_each_document_names_the_official_source_that_asks_for_it():
+    spec = next(s for s in IKAMET.procedure.documents if s.doc_type == "declaration_control_document")
+    assert [source.source_id for source in app.document_sources(IKAMET, spec)] == ["SAB_EXCHANGE_CURRENT"]
+
+
 def test_empty_twin_opens_the_chat_with_a_welcome(page_env):
     page = run_page()
     assert not page.exception

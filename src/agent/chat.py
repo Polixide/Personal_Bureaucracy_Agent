@@ -358,6 +358,8 @@ class ChatAgent(Orchestrator):
 
     def fallback(self, state: RunState) -> dict:
         """The plan in plain words (no model): always correct, possibly less friendly."""
+        if self.ctx.pack() is None:                  # the agent could not choose a procedure: the goal's words do
+            follow_goal(self.ctx, self.message)
         answer = deterministic_reply(self.ctx)
         issues = chat_issues(answer, self.gate())
         return {"final": answer.model_dump(), "status": "fallback", "gate_issues": [i.model_dump() for i in issues]}
@@ -629,8 +631,6 @@ def run_chat(message: str, store: TwinStore, packs: dict[str, Pack], user_id: st
     tools_backend = embedder or (local_backend() if cloud else backend)
     ctx = make_context(store, packs, user_id, today, tools_backend, outbox_dir)
     store.add_chat_message(ChatMessage(user_id=user_id, role="user", content=message, procedure_id=ctx.procedure_id))
-    if ctx.pack() is None:
-        follow_goal(ctx, message)
     if progress is not None:
         progress("Searching the official sources for your question")
     passages = retrieve(store, ctx.pack(), tools_backend, message)

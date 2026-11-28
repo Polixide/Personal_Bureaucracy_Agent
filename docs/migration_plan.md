@@ -691,3 +691,21 @@ mentions of milestone-1 files; functions over 40 lines among the files this bran
 milestone-1 processor, left as is because its tests pin the exact model calls — a known exception). New tests in
 `tests/test_usage.py`, `tests/test_app.py`, `tests/test_eval.py`, `tests/test_rag_compare.py`. No expected value
 changed.
+
+### 10.7 A more agentic experience (user request 2026-11-28, after trying the app with GPT)
+"The steps, the questions and the procedure seem decided by code, not by the agent; make it more agentic,
+professional, easy and measurable for the professor." Four changes, each recorded below.
+
+**(1) The agent chooses the procedure.**
+| Module | Decision | Why |
+|---|---|---|
+| `src/tools/search_procedures.py` | **adapt**: matches carry the procedure's scope; optional `procedure_id` (the agent chooses any existing pack, checked by code) and `reason`; the selection event stores `{reason, by}` | The ranking stays a search; the choice and its reason are the agent's. |
+| `src/agent/chat.py` | **adapt**: `run_chat` no longer selects the procedure with code before the agent runs; only the fallback (model unusable) follows the goal's words | Before, `follow_goal` chose the pack before the model saw the message. |
+| `src/agent/fallback.py` | **adapt**: `follow_goal` uses `rank` + `select(..., by="code")` | The app can say "chosen by code (the model was not available)". |
+| `app.py` | **adapt**: the procedure menu moved into Settings as a manual override (recorded `by: user`); a banner says who chose the procedure and why, with *Not this one*; each document shows the official sources that ask for it | The agent decides; the user sees why and can correct it. |
+
+Test changed on purpose: `tests/test_chat.py::test_a_goal_without_active_procedure_selects_one` encoded "code
+chooses before the agent"; replaced by `test_the_agent_chooses_the_procedure_and_says_why`,
+`test_the_agent_may_pick_a_procedure_the_ranking_did_not_choose` and
+`test_without_the_model_the_goal_still_chooses_the_procedure`. `tests/test_tools.py` unchanged (the ambiguity
+message still says "Ask the user"; the tool list stays under 4,000 characters).

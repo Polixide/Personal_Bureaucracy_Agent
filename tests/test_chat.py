@@ -118,10 +118,31 @@ def test_without_the_model_the_reply_is_the_plan(store):
     assert reply.status == "fallback" and "What to do next" in reply.text and not reply.gate_issues
 
 
-def test_a_goal_without_active_procedure_selects_one(store):
-    reply, _ = chat(store, [d("final_answer", {"summary": "Let us start with the reason for the new card."})],
+def test_the_agent_chooses_the_procedure_and_says_why(store):
+    """Replaces test_a_goal_without_active_procedure_selects_one: the procedure is now chosen by the agent with
+    search_procedures, not by code before the agent runs (decision in docs/migration_plan.md section 10.7)."""
+    reason = "You lost your card, so this is a renewal."
+    reply, _ = chat(store, [d("search_procedures", {"query": "lost Turkish ID card", "reason": reason}),
+                            d("final_answer", {"summary": "Let us start with the reason for the new card."})],
                     message="I lost my Turkish ID card (TC kimlik)")
     assert reply.procedure_id == "tc_kimlik_renewal" and store.active_procedure(USER) == "tc_kimlik_renewal"
+    [event] = store.list_events(USER, kind="procedure_selected")
+    assert event.payload == {"reason": reason, "by": "agent"}
+
+
+def test_the_agent_may_pick_a_procedure_the_ranking_did_not_choose(store):
+    reply, _ = chat(store, [d("search_procedures", {"query": "id card", "procedure_id": "tc_kimlik_first",
+                                                    "reason": "Your first card after citizenship."}),
+                            d("final_answer", {"summary": "This is your first card."})],
+                    message="I just became a Turkish citizen and need an ID card")
+    assert store.active_procedure(USER) == "tc_kimlik_first"
+
+
+def test_without_the_model_the_goal_still_chooses_the_procedure(store):
+    reply, _ = chat(store, ["not json", "still not json", "{}", "[]"], message="I lost my Turkish ID card (TC kimlik)")
+    assert reply.status == "fallback" and store.active_procedure(USER) == "tc_kimlik_renewal"
+    [event] = store.list_events(USER, kind="procedure_selected")
+    assert event.payload["by"] == "code"
 
 
 def test_previous_messages_reach_the_model(store):

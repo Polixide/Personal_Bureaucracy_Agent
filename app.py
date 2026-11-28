@@ -40,7 +40,7 @@ from src.agent.chat import review_enabled, run_chat
 from src.llm import (USAGE, add_model_arguments, agent_backend, agent_model_label, chosen, document_backend,
                      document_model_label, documents_in_cloud, is_cloud, local_backend, missing_key,
                      model_argument_problem, usage_summary)
-from src.models import DocumentSpec, Pack, RuleResult
+from src.models import DocumentSpec, Pack, RuleResult, Source
 from src.pack import load_all_packs
 from src.rag.crawl import load_corpus
 from src.rag.index import pack_chunks, search
@@ -52,7 +52,7 @@ from src.tools.open_links import open_links
 from src.tools.registry import build_registry, run_tool
 from src.twin import service
 from src.twin.facts import FactView
-from src.twin.models import ChatMessage, Fact, ProposedAction, TwinDocument
+from src.twin.models import ChatMessage, Event, Fact, ProposedAction, TwinDocument
 from src.twin.store import TwinStore
 
 __all__ = ["askable_fields", "checklist_rows", "document_status", "documents_for", "field_question", "missing_fields"]
@@ -487,9 +487,9 @@ def sidebar(store: TwinStore, packs: dict[str, Pack]) -> tuple[str, date]:
     if gate0.check_profile(user_id):                       # Gate 0: an empty or endless name
         st.sidebar.caption("Profile names have 1 to 60 characters: using demo-user.")
         user_id = "demo-user"
-    choose_procedure(store, packs, user_id)
     model_choice()
     with st.sidebar.expander("Settings", icon=":material/settings:"):
+        choose_procedure(store, packs, user_id)
         today = st.date_input("Today's date (change it to test deadlines)", value=date.today())
         if st.button("Refresh", icon=":material/refresh:"):
             st.rerun()
@@ -576,16 +576,43 @@ def models_note() -> None:
 
 
 def choose_procedure(store: TwinStore, packs: dict[str, Pack], user_id: str) -> None:
-    """The procedure selector; choosing one makes it the profile's active procedure."""
+    """Manual override, folded into Settings: normally the agent chooses the procedure from the user's goal."""
     active = store.active_procedure(user_id)
     labels = {NO_PROCEDURE: NO_PROCEDURE}
     for procedure_id in sorted(packs):
         labels[procedure_id] = pack_label(packs[procedure_id])
     choices = list(labels)
     index = choices.index(active) if active in packs else 0
-    chosen = st.sidebar.selectbox("Procedure", choices, index=index, format_func=labels.get)
+    chosen = st.selectbox("Procedure (manual choice)", choices, index=index, format_func=labels.get,
+                          help="Normally the agent chooses it from what you write in the chat.")
     if chosen != NO_PROCEDURE and chosen != active:
         store.set_active_procedure(user_id, chosen)
+        store.add_event(Event(user_id=user_id, procedure_id=chosen, kind="procedure_selected", direction="internal",
+                              payload={"reason": "you chose it in Settings", "by": "user"}))
+
+
+CHOSEN_BY = {"agent": ":material/smart_toy: **Chosen by the agent**", "code": ":material/rule: **Chosen by code**",
+             "user": ":material/person: **Chosen by you**"}
+
+
+def procedure_banner(store: TwinStore, user_id: str, pack: Pack) -> None:
+    """Who chose this procedure and why, with a way out when it is the wrong one."""
+    events = [e for e in store.list_events(user_id, kind="procedure_selected", limit=20) if e.procedure_id == pack.id]
+    payload = events[0].payload if events else {}
+    text, change = st.columns([5, 1])
+    who = CHOSEN_BY.get(payload.get("by", ""), ":material/smart_toy: **Chosen by the agent**")
+    reason = payload.get("reason") or "it matches your goal"
+    text.caption(f"{who}: {reason}.")
+    if change.button("Not this one", key="not_this_procedure", help="Go back and tell the agent what you need"):
+        store.set_active_procedure(user_id, None)
+        st.rerun()
+
+
+def document_sources(pack: Pack, spec: DocumentSpec) -> list[Source]:
+    """The official sources behind a document: those of the rules that use what the document gives."""
+    fields = {extract.field for extract in spec.extracts}
+    ids = {source_id for rule in pack.rules if fields & set(rule.condition.leaf_fields()) for source_id in rule.source_ids}
+    return [source for source in pack.sources if source.source_id in ids]
 
 
 def reset_box(store: TwinStore, user_id: str) -> None:
@@ -1067,6 +1094,9 @@ def document_row(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
     label = "Only if needed" if spec.optional and status == "missing" else CHECKLIST_LABELS[status]
     with st.container(border=True):
         st.markdown(f"{CHECKLIST_ICONS[status]} **{spec.description}** · :gray[{label}]")
+        sources = document_sources(pack, spec)[:2]
+        if sources:
+            st.caption("Asked for by: " + " · ".join(f"[{source.title}]({source.url})" for source in sources))
         for document in documents:
             document_body(store, ctx, pack, view, document)
 
@@ -1338,6 +1368,7 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
     results = evaluate_rules(pack, view.fact_map())
     briefing = build_briefing(pack, store.list_documents(ctx.user_id), store.list_proposals(ctx.user_id), view, results)
     st.markdown(f"## {pack.procedure.title}")
+    procedure_banner(store, ctx.user_id, pack)
     if pack.procedure.status == "unverified":
         st.warning("The rules of this procedure are not verified yet. Check every result with the official office.")
     journey_bar(pack, results, briefing)

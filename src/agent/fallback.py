@@ -9,8 +9,7 @@ from src.agent.findings import build_finding, question_for
 from src.models import Pack, RuleResult
 from src.tools.common import ToolContext
 from src.tools.evaluate_rules import current_results
-from src.tools.search_procedures import SearchProceduresInput
-from src.tools.search_procedures import run as search
+from src.tools.search_procedures import rank, select
 
 
 def no_procedure_answer(ctx: ToolContext) -> FinalAnswer:
@@ -51,14 +50,17 @@ def _summary(pack: Pack, results: list[RuleResult]) -> str:
 
 
 def follow_goal(ctx: ToolContext, goal: str) -> None:
-    """Without the model, the goal still decides the procedure when search_procedures finds exactly one best match.
+    """Without the model, the goal still decides the procedure when the search finds exactly one best match.
 
-    Otherwise (no match, a tie) the active procedure stays. search_procedures is deterministic, so this is code
-    doing what the orchestrator's first step would have done.
+    Otherwise (no match, a tie) the active procedure stays. Recorded as chosen "by code", so the app can say that
+    the model did not choose it.
     """
     if len(goal.strip()) < 2:
         return
-    search(SearchProceduresInput(query=goal), ctx)
+    matches = rank(ctx.packs, goal)
+    if matches and (len(matches) == 1 or matches[0].score > matches[1].score):
+        select(ctx, matches[0].procedure_id, "it matches the words of your goal best (the model was not available)",
+               "code")
 
 
 def deterministic_answer(ctx: ToolContext, goal: str = "") -> tuple[FinalAnswer, list[Finding]]:
