@@ -320,8 +320,9 @@ sequenceDiagram
     participant S as Twin / sandbox
 
     U->>A: message
-    A->>B: build the plan from the Twin
-    A->>C: plan + last turns + official passages + message
+    A->>A: Gate 0 (input checks)
+    A->>B: candidate steps from the Twin; the planner (LLM) orders them
+    A->>C: state + plan + last turns + official passages + message
     C->>T: draft_email(to_role="IRO", subject, body)
     T->>S: validate, store PROPOSED action (recipient from the pack)
     T-->>C: observation {action_id, status: proposed}
@@ -361,19 +362,21 @@ sequenceDiagram
 
 ```
 ┌ Sidebar ─────────────┐  ┌──────────────────────────────────────────────────────────────────────┐
-│ Profile name         │  │ ① Online e-İkamet ─▶ ② Fingerprints/GI ─▶ ③ Scans to IRO ─▶ ④ Submission │
-│ Procedure            │  │   ▲ you are here                       ███████░░░░░ progress           │
-│ ▸ Settings (date,    │  ├──────────────────────────────────────────────────────────────────────┤
-│   reset, models)     │  │ [ Assistant ]  [ Documents ]  [ Details ]                            │
-└──────────────────────┘  │ ┌ Chat (fixed height, scrolls) ─────┐ ┌ Now ─────────────────────────┐ │
-                          │ │ Agent: Here is where you are…     │ │ Did you enter Türkiye with   │ │
-                          │ │ You: Write an e-mail to IRO…      │ │ your passport?               │ │
-                          │ │ Agent: I drafted it, see Now →    │ │ [ Yes ]  [ No ]              │ │
-                          │ │                                   │ │ I don't know yet             │ │
-                          │ │ [suggestion chips]                │ ├ Then: 3 next steps ──────────┤ │
-                          │ │ [+] Ask anything…                 │ ├ Ready for you ───────────────┤ │
-                          │ └───────────────────────────────────┘ │ [Open in Gmail] [Download]    │ │
-                          │                                       ├ ▸ The agent can prepare      │ │
+│ Profile name         │  │ First short-term residence permit (İkamet) …                          │
+│ AI model             │  │ 🤖 Chosen by the agent: you are an exchange student   [Not this one]   │
+│ [Local] [OpenAI]     │  │ ① Online e-İkamet ─▶ ② Fingerprints/GI ─▶ ③ Scans to IRO ─▶ ④ Submission │
+│ gpt-6.1-terra,       │  │   ▲ you are here                       ███████░░░░░ progress           │
+│ effort low           │  ├──────────────────────────────────────────────────────────────────────┤
+│ ▸ Settings (manual   │  │ [ Assistant ] [ Documents ] [ Details ] [ Evaluation ]               │
+│   procedure, date,   │  │ ┌ Chat (fixed height, scrolls) ─────┐ ┌ Now ─────────────────────────┐ │
+│   reset)             │  │ │ Agent: Here is where you are…     │ │ "Your passport is the issue." │ │
+└──────────────────────┘  │ │ ▸ How I got this answer · ✓ ·     │ │ 🤖 Let us start with your     │ │
+                          │ │   gpt · 3.1 s · 1,480 tok · $0.002│ │ student certificate.          │ │
+                          │ │   [graph: Gate 0 → tools → Gate 1]│ │ [Upload] [I don't have it]    │ │
+                          │ │ [+] Ask anything…                 │ │ Why now: it answers 3 questions│ │
+                          │ └───────────────────────────────────┘ │ Planned by the agent, checked │ │
+                          │                                       ├ Then · Ready for you ─────────┤ │
+                          │                                       │ ▸ The agent can prepare       │ │
                           │                                       │ ▸ Full check by the agent team│ │
                           │                                       └───────────────────────────────┘ │
                           └──────────────────────────────────────────────────────────────────────┘
@@ -381,9 +384,17 @@ sequenceDiagram
 
 | View | What the user sees | What the user does |
 |---|---|---|
-| **Assistant** (main) | the chat, in a fixed-height window that scrolls; the **Now** box; "Then:" with the next 3 steps; *Ready for you*; *The agent can prepare*; *Full check by the agent team* | answers in the Now box, chats, attaches documents with **+**, approves, opens items in Gmail / Google Calendar |
+| **Assistant** (main) | the chat, in a fixed-height window that scrolls, each reply with *How I got this answer* (graph of the turn, model, time, tokens, cost, reflection); the **Now** box with the step the agent chose, its words and "Why now"; "Then:" with the next 3 steps; *Ready for you*; *The agent can prepare*; *Full check by the agent team* (posts the team's graph) | answers in the Now box, chats, attaches documents with **+**, approves, opens items in Gmail / Google Calendar |
 | **Documents** | each document of the procedure: its status, what was read, and values to check | uploads (the type is found automatically; several documents in one PDF is fine), *Confirm*, *Read again*, *Delete this document* |
-| **Details** | tabs *Requirements* (every rule with its source), *Sandbox*, *How it works*, *Last answer* (ReAct steps + reflection), *History*, *Twin*, *Knowledge base* | tries an official step, tells the Twin what happened outside (Sandbox tab), tests a question against the sources |
+| **Details** | tabs *Requirements* (every rule with its source), *Sandbox*, *How it works*, *Last answer* (graph, ReAct steps + reflection), *History*, *Twin*, *Knowledge base* | tries an official step, tells the Twin what happened outside (Sandbox tab), tests a question against the sources |
+| **Evaluation** | this profile's numbers (answers, passed Gate 1 at the first try, repaired by reflection, fallback, calls, seconds, tokens, cost); every measured report and the metric definitions | runs the offline evaluation on the spot (about 2 s) |
+
+**Who decides what (the question examiners ask).** The agent chooses the procedure (with a reason, shown on top;
+*Not this one* undoes it), plans the next steps (order, reason, wording), decides which tools to call in the chat and
+which sections the team checks, reads the documents and writes every text. Code supplies the facts it decides on
+(candidate steps from the rules, the official document list of each pack, the rule verdicts) and has the last
+word on rules, dates and state (Gate 0, Gate 1, approval). The procedure's official stages on top are data of
+the pack: the authority fixes them, nobody decides them.
 
 ### 5.3 The Now box: every step kind has its control
 

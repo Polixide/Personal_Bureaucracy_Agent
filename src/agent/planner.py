@@ -27,7 +27,8 @@ Choose up to {limit} candidates, in the order the person should do them now: wha
 waiting for, then problems that block the application. For each, write:
 - why: one short sentence explaining why this step comes now;
 - say: what you would say to the person to start this step, warm and concrete (max 2 short sentences).
-Also write a one-sentence summary of where the person is. Use only the ids given. Never say that something was
+Also write a one-sentence summary of where the person is. Write to the person as "you". Use only the ids given.
+Never say that something was
 submitted, paid, booked or approved, never promise approval, and do not write dates or rule ids that are not in STATE.
 Reply with JSON only."""
 

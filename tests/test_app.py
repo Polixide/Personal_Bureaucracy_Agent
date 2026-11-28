@@ -560,3 +560,9 @@ def test_a_question_used_by_several_sections_is_asked_once():
     briefing = build_briefing(pack, [], [], view, evaluate_rules(pack, view.fact_map()))
     refs = [step.ref for step in briefing.steps if step.kind == "answer"]
     assert "renewal_reason" in refs and len(refs) == len(set(refs))
+
+
+def test_a_long_list_of_gate1_problems_is_shortened():
+    rounds = [{"by": "Gate 1", "issues": [f"R0{n} is unknown, not pass" for n in range(10, 22)]}]
+    lines = app.issue_digest(rounds)
+    assert len(lines) == app.ISSUES_SHOWN + 1 and "9 more" in lines[-1]

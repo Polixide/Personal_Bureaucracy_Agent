@@ -9,7 +9,12 @@ met). Below, three views:
 |---|---|---|
 | **Assistant** | the chat in a fixed-size window that scrolls; beside it the **Now** box (the ONE next step of the plan), "then…", *Ready for you*, *The agent can prepare*, *Full check by the agent team* | answer in the Now box (Yes / No, a choice, a date, upload this document, approve this draft, check this value), *Skip for now*, chat, attach documents with **+**, open approved items in Gmail / Google Calendar |
 | **Documents** | each document of the procedure: status, what was read from it, values to check | upload (the type is found automatically), *Confirm*, *Wrong document? / Delete* |
-| **Details** | for examiners: every requirement with its source, the sandbox, how the agent works, the last answer step by step (ReAct + reflection), history, the Twin, the knowledge base | try an official step, tell the Twin what happened outside, test a question against the sources |
+| **Details** | for examiners: every requirement with its source, the sandbox, how the agent works, the last answer step by step (graph, ReAct + reflection), history, the Twin, the knowledge base | try an official step, tell the Twin what happened outside, test a question against the sources |
+| **Evaluation** | this profile's numbers from the run log, the measured reports, the metric definitions | run the offline evaluation on the spot (`offline_evaluation`, about 2 s) |
+
+The procedure is chosen by the agent (`procedure_banner` shows who chose it and why, with *Not this one*); the Now
+box shows the step the agent planned (`current_plan`, `src/agent/planner.py`), its words and *Why now*; each reply
+has *How I got this answer* (`turn_graph`, `team_graph` drawn with `st.graphviz_chart`).
 
 Before a procedure is chosen, the page is the conversation alone.
 

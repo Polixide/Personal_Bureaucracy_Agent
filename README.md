@@ -144,16 +144,21 @@ The layout comes from Neda's interface; the agent, the Twin and the rules behind
 - **Sidebar.** Your profile name (the same name continues where you left off), the procedure, the **AI model**
   (Local / OpenAI) with what leaves the computer, today's date, and *Reset* (clear the conversation, or delete the
   profile).
+- **Who chose the procedure.** "Chosen by the agent: <reason>" under the title, with *Not this one*; the manual
+  choice is in Settings.
 - **Journey.** The official steps (online application → fingerprints → scans to IRO → submission) with "you are
   here", and one progress bar.
-- **Assistant.** The chat (a fixed-size window that scrolls) and beside it the **Now** box: the one next step, with
-  what it needs right there (Yes / No, a date, upload this document, approve this draft, check this value) and *Skip
-  for now*. Approved e-mails open in **Gmail** and reminders in **Google Calendar**, already filled in: you press Send
+- **Assistant.** The chat (a fixed-size window that scrolls; under each reply *How I got this answer*: a graph of
+  Gate 0 → tool calls → reflection → Gate 1, with model, time, tokens and cost) and beside it the **Now** box: the
+  next step **chosen by the agent**, with its words and *Why now*, and what the step needs right there (Yes / No, a
+  date, upload this document, approve this draft, check this value) and *Skip for now*. Approved e-mails open in **Gmail** and reminders in **Google Calendar**, already filled in: you press Send
   or Save. *The agent can prepare* lists the checklist, the form, calendar reminders and e-mails.
 - **Documents.** Upload (the type is found automatically, several documents in one PDF are fine) and what was read.
 - **Details.** For examiners: every requirement with its source, the sandbox, how the agent works (Gate 0, ReAct,
   Gate 1, reflection) with the model usage and cost, the last answer step by step, history, the Twin, the
   knowledge base.
+- **Evaluation.** This profile's agent numbers, a button that runs the offline evaluation on the spot, and every
+  measured report with the metric definitions (`docs/metrics.md`).
 
 One agent run or document reading per profile runs at a time; other tabs wait and refresh by themselves.
 To try it without personal documents, upload the files in `data/synthetic_samples/` (for example

@@ -745,9 +745,22 @@ def reply_footer(details: dict) -> None:
         return
     with st.expander(f"How I got this answer · {title}", icon=":material/account_tree:"):
         st.graphviz_chart(team_graph(details) if details.get("findings") else turn_graph(details))
-        for item in rounds:
-            for issue in item.get("issues", []):
-                st.markdown(f"- *{item['by']}*: {issue}")
+        for line in issue_digest(rounds):
+            st.markdown(line)
+
+
+ISSUES_SHOWN = 3
+
+
+def issue_digest(rounds: list[dict]) -> list[str]:
+    """What each correction round found: the first few problems, then how many more (a weak model can make 20)."""
+    lines = []
+    for item in rounds:
+        issues = item.get("issues", [])
+        lines += [f"- *{item['by']}*: {issue}" for issue in issues[:ISSUES_SHOWN]]
+        if len(issues) > ISSUES_SHOWN:
+            lines.append(f"- *{item['by']}*: … and {len(issues) - ISSUES_SHOWN} more of the same kind")
+    return lines
 
 
 def usage_line(details: dict) -> str:
@@ -1097,7 +1110,7 @@ def action_button(store: TwinStore, ctx: ToolContext, suggestion: Suggestion, ke
 
 def full_check_box(store: TwinStore, ctx: ToolContext) -> None:
     """The orchestrator with its workers checks every section; the answer is posted in the chat."""
-    st.caption("The chat is one agent that answers your message. The deep check is the multi-agent pattern: the "
+    st.caption("The chat is one agent that answers your message. The full check is the multi-agent pattern: the "
                "orchestrator plans which sections to check and gives each to a worker agent (its own ReAct loop and "
                "tools); then it synthesizes one answer, verified by Gate 1. Slower and more thorough; the team's graph "
                "appears under the answer.")
@@ -1108,7 +1121,7 @@ def full_check_box(store: TwinStore, ctx: ToolContext) -> None:
 
 def full_check(store: TwinStore, ctx: ToolContext) -> None:
     """The orchestrator and its workers check every section; the answer and the team's graph go to the chat."""
-    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="user", content="🔍 Deep check by the agent team",
+    store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="user", content="🔍 Full check by the agent team",
                                        procedure_id=ctx.procedure_id))
     mark, clock = USAGE.mark(), time.perf_counter()
     result = orchestrator.run_agent(FULL_CHECK_GOAL, store, ctx.packs, ctx.user_id, ctx.today,
@@ -1336,7 +1349,7 @@ def session_scorecard(store: TwinStore, user_id: str) -> None:
     """This profile's agent runs (from the Twin's run log) and the model usage since the app started."""
     runs = store.list_runs(user_id)
     if not runs:
-        st.caption("No agent run in this profile yet: ask the assistant something, or run the deep check.")
+        st.caption("No agent run in this profile yet: ask the assistant something, or run the full check.")
         return
     answered = [r for r in runs if r.status == "answered"]
     first_try = sum(r.repairs == 0 for r in answered)

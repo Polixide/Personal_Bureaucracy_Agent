@@ -725,7 +725,7 @@ says "Ordered by code"). No expected value changed.
 | Module | Decision | Why |
 |---|---|---|
 | `src/agent/chat.py` | **adapt**: `ChatReply.seconds`, `tokens`, `cost_usd` (usage log of the turn; unknown when nothing was logged) | Each reply says what it cost. |
-| `app.py` | **adapt**: under each reply "How I got this answer" (status, model, time, tokens, cost, reflection) with a Graphviz graph of the turn (Gate 0 → tool calls → reflection rounds → Gate 1 → reply); the deep check posts the team's graph (orchestrator → one worker per section with its rule counts → Gate 1 → answer); Details → Last answer shows the graph too; the deep-check caption explains chat vs team | The path of the agent is the thing to show and explain. `st.graphviz_chart` is part of Streamlit (no new dependency). |
+| `app.py` | **adapt**: under each reply "How I got this answer" (status, model, time, tokens, cost, reflection) with a Graphviz graph of the turn (Gate 0 → tool calls → reflection rounds → Gate 1 → reply); the full check posts the team's graph (orchestrator → one worker per section with its rule counts → Gate 1 → answer); Details → Last answer shows the graph too; the deep-check caption explains chat vs team | The path of the agent is the thing to show and explain. `st.graphviz_chart` is part of Streamlit (no new dependency). |
 
 New tests in `tests/test_app.py` and `tests/test_chat.py`. No expected value changed.
 
@@ -733,6 +733,14 @@ New tests in `tests/test_app.py` and `tests/test_chat.py`. No expected value cha
 | Module | Decision | Why |
 |---|---|---|
 | `app.py` | **adapt**: fourth view *Evaluation*: this profile's numbers from the Twin's run log (answers, passed Gate 1 at the first try, repaired by reflection, fallback, model calls and seconds per answer, tokens and cost since start); a button that runs the offline evaluation on the spot (`eval.run_eval.evaluate`, k = 1, about 2 s: A vs D tables, agent behaviour, procedure identification, memory checks); every measured report of `docs/` and `docs/metrics.md` | The professor can see and re-run the measurements inside the app. |
-| `src/agent/briefing.py`, `src/agent/chat.py`, `app.py` | **adapt**: `plain_words` writes the pack's field names as words in the chat replies and the deep check's answer | A live GPT reply said "program_start_date". |
+| `src/agent/briefing.py`, `src/agent/chat.py`, `app.py` | **adapt**: `plain_words` writes the pack's field names as words in the chat replies and the full check's answer | A live GPT reply said "program_start_date". |
 
 New tests: `tests/test_app.py` (Evaluation view), `tests/test_chat.py` (plain words). No expected value changed.
+
+**Checked live in Edge** (scratch Twin, local `qwen2.5:3b`, `AGENT_PLANNING=1`): the goal "I am an exchange student
+at Sabanci and I need my first residence permit" → the agent chose `ikamet_first` ("Chosen by the agent" banner);
+the Now box showed the agent's step, its words, "Why now" and "Planned by the agent, checked by code"; the reply's
+graph opened; Evaluation → *Run the offline evaluation*: identification 10/10, memory 10/10. Two fixes after the
+tour: a weak model's 14 Gate 1 problems hid the graph, so each round now lists 3 and "… and N more"
+(`issue_digest`); the planner's summary spoke of "the person", it now writes to "you". The UI keeps one name,
+"Full check by the agent team", for the orchestrator-workers run. Not run against the real OpenAI API here.
