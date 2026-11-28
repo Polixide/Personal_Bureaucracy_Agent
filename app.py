@@ -736,6 +736,9 @@ def reply_footer(details: dict) -> None:
         st.caption("Sources: " + " · ".join(f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]
                                             for s in sources))
     rounds = details.get("reflections") or []
+    if details.get("general_information"):
+        st.caption(":material/info: Part of this answer is general information, not from the official sources: "
+                   "check it with the office.")
     parts = [REPLY_NOTES.get(details.get("status", ""), ""), details.get("model", ""), usage_line(details),
              f"reflection: {reflection_summary(rounds)}" if rounds else ""]
     title = " · ".join(part for part in parts if part)

@@ -50,6 +50,13 @@ A ReAct agent built on the orchestrator's graph (`src/agent/orchestrator.py`), s
   `MISSING_FAILED_RULE` (the plan beside the chat already lists every problem). Dates in the given passages and in
   values waiting for the user's check are allowed. A section id given as a ref becomes the first plan step of that
   section (seen live).
+- **General knowledge, marked (2026-11-28).** For a general question the sources do not answer ("how long can an
+  Italian stay without a visa?") the model may answer from general knowledge, starting that part with "General
+  information (not from the official sources I have, please verify):", then link it to the user's case (the rule
+  and source that apply, the fact still needed). The user's own statuses and dates, fees, addresses, phone numbers
+  and documents still come only from STATE or SOURCES, and no personal date is computed by the model (Gate 1's
+  `UNSUPPORTED_DATE` still refuses it). The self-review does not flag marked general sentences; the app shows
+  "part of this answer is general information" under such a reply (`ChatReply.general_information`).
 - **Reflection** (at most `CHAT_MAX_REPAIRS` = 2 rewrites):
   1. a reply Gate 1 refuses goes back to the model with the structured errors (and past lessons);
   2. a reply Gate 1 accepts is re-read once by the model against STATE and SOURCES (**self-review**,

@@ -242,3 +242,21 @@ def test_field_names_in_a_reply_are_written_as_words(store):
     reply, _ = chat(store, [d("final_answer", {"summary": "Please give your program_start_date and `passport_expiry_date`.",
                                                 "claims": [{"rule_id": "R006", "status": "fail"}]})])
     assert "program start date" in reply.text and "passport expiry date" in reply.text and "_" not in reply.text
+
+
+def test_general_knowledge_is_allowed_when_marked_and_flagged_for_the_app(store):
+    seed(store, PASSPORT_TOO_SHORT)
+    text = ("General information (not from the official sources I have, please verify): Italian citizens can usually "
+            "stay up to 90 days without a visa. The official rule is to apply before your visa-free period ends "
+            "(source: SAB_EXCHANGE_OVERVIEW). When does your visa-free period end?")
+    reply, _ = chat(store, [d("final_answer", {"summary": text, "claims": [{"rule_id": "R006", "status": "fail"}]})],
+                    message="If I am Italian, by when do I have to apply?")
+    assert reply.status == "answered" and reply.general_information and "90 days" in reply.text
+
+
+def test_a_personal_date_computed_by_the_model_is_still_refused(store):
+    seed(store, PASSPORT_TOO_SHORT)
+    computed = d("final_answer", {"summary": "You entered on 2026-09-01, so apply by 2026-11-30.",
+                                  "claims": [{"rule_id": "R006", "status": "fail"}]})
+    reply, _ = chat(store, [computed, computed, computed], message="By when do I have to apply?")
+    assert reply.status != "answered" or "2026-11-30" not in reply.text

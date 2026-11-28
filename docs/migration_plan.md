@@ -744,3 +744,19 @@ graph opened; Evaluation → *Run the offline evaluation*: identification 10/10,
 tour: a weak model's 14 Gate 1 problems hid the graph, so each round now lists 3 and "… and N more"
 (`issue_digest`); the planner's summary spoke of "the person", it now writes to "you". The UI keeps one name,
 "Full check by the agent team", for the orchestrator-workers run. Not run against the real OpenAI API here.
+
+### 10.8 The chat may use general knowledge, marked (user feedback 2026-11-28)
+"The chatbot cannot answer 'if I am Italian, by when must I apply for the residence permit?': it always sticks to the
+sources, too strict." Cause: not Gate 1, but two prompt rules. `CHAT_SYSTEM` said "if STATE and SOURCES do not say
+it, say that you do not know", and the self-review flagged every sentence not in STATE or SOURCES. The sources do
+say "apply before your visa or visa-exemption period expires" (R004), but not that Italians stay 90 days without
+a visa (general knowledge), so the useful half of the answer was blocked.
+
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/chat.py` `CHAT_SYSTEM` | **adapt**: general questions the sources do not answer may be answered from general knowledge, marked "General information (not from the official sources I have, please verify):" and linked to the user's case; the user's case, fees, addresses, phones and documents stay STATE/SOURCES only; personal dates are never computed by the model | Helpful like a person, without guessing about the user. The hard rules hold: verdicts from the rule engine, dates from facts and rules (Gate 1 unchanged). |
+| `src/agent/chat.py` `REVIEW_SYSTEM` | **adapt**: marked general sentences about no one's case are not flagged | The self-review was removing them. |
+| `src/agent/chat.py`, `app.py` | **adapt**: `ChatReply.general_information` (set by code from the marker); the app adds "part of this answer is general information" under the reply | The user always sees what was not checked. |
+
+New tests in `tests/test_chat.py` (a marked general answer passes; a computed personal date is still refused) and
+`tests/test_app.py`. No expected value changed.

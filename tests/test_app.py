@@ -566,3 +566,15 @@ def test_a_long_list_of_gate1_problems_is_shortened():
     rounds = [{"by": "Gate 1", "issues": [f"R0{n} is unknown, not pass" for n in range(10, 22)]}]
     lines = app.issue_digest(rounds)
     assert len(lines) == app.ISSUES_SHOWN + 1 and "9 more" in lines[-1]
+
+
+def test_a_reply_with_general_information_says_so(page_env):
+    seed(page_env)
+    with TwinStore(page_env) as store:
+        store.add_chat_message(ChatMessage(user_id="demo-user", role="assistant", procedure_id="ikamet_first",
+                                           content="General information (not from the official sources I have, "
+                                                   "please verify): ...",
+                                           details={"status": "answered", "general_information": True}))
+    page = run_page()
+    assert not page.exception
+    assert any("general information, not from the official sources" in c.value for c in page.caption)
