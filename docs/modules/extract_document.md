@@ -78,3 +78,12 @@ python -m pytest -q tests/test_documents_cloud.py      # the cloud path, with fa
 - **Names on photos.** OCR often splits a name over two lines; such names are proposed for confirmation.
 - **Replies of the vision model are not quoted text**: a value it reads that the OCR text does not show is always
   marked "read from the image, not found in its OCR text".
+
+## Cloud reading needs the user's confirmation for scans and photos (2026-11-28)
+When the cloud model transcribes a picture page, the value's quote is checked against that same transcription, so
+there is no independent reading. `confirm_cloud_readings` marks every value from such a page as "to confirm",
+except MRZ values (`is_mrz`: checked by their check digits) and pages the local OCR read because the model failed.
+Seen live with GPT: a first name stored as the full name on an ID-card photo. The Kimlik packs also ask the user to
+confirm `holder_name` (`requires_confirmation`), because the card prints surname and given name on two lines and the
+model sometimes reads only one of them, even from a text PDF. With both: 0 wrong values believed
+(`docs/eval_documents.md`).

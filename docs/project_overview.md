@@ -494,16 +494,17 @@ passed 10/10 checks.
 
 **Live with GPT** (gpt-6.1-terra, effort low, 2026-11-28; `docs/eval_results_openai.md`, `ikamet_first`, 7 scenarios):
 
-| System | Verdict accuracy | Fail recall | Valid answer rate | Pass@1 | Model calls | Seconds (avg / p95) | Cost (7 runs) |
-|---|---|---|---|---|---|---|---|
-| A: static checklist | 0.829 | 0.0 | 0.57 | 1/7 | 0 | 0.01 | – |
-| B: one LLM call, no state, rules or tools | 0.829 | 0.0 | 0.43 | 1/7 | 1 | 3.5 / 5.5 | $0.011 |
-| **D: our agent** | **0.876** | **1.0** | **1.0** | **6/7** | 7 | 14.4 / 35.7 | $0.14 |
+| System | Verdict accuracy | Unknown kept | Fail recall | Valid answer rate | Pass@1 | Model calls | Seconds (avg / p95) | Cost (7 runs) |
+|---|---|---|---|---|---|---|---|---|
+| A: static checklist | 0.829 | 0.0 | 0.0 | 0.57 | 1/7 | 0 | 0.01 | – |
+| B: one LLM call, no state, rules or tools | 0.829 | 0.0 | 0.0 | 0.43 | 1/7 | 1 | 3.7 / 4.2 | $0.011 |
+| **D: our agent** | **1.0** | **1.0** | **1.0** | **1.0** | **7/7** | 7 | 14.7 / 36.1 | $0.14 |
 
-D answered every scenario with a reply that passed Gate 1, found every failing rule and never invented a date or a
-rule. Its one miss (`07-unknown-information`, all 30 rules unknown) is a measurement point: the reply said that
-nothing was known yet but listed only 4 of the 30 unknown rules as claims, and the metric counts an unlisted rule as
-"pass" (hence unknown kept 0.13). Procedure identification 4/4, memory across sessions 10/10.
+D answered every scenario with a reply that passed Gate 1, kept every unknown rule unknown, found every failing rule
+and never invented a date or a rule; no fallback, no loop. (A first run gave 0.876 and 6/7: with all 30 rules
+unknown the reply listed only 4 of them as claims, and the metric counts an unlisted rule as "pass". The orchestrator
+is now asked to claim every rule that is not "pass", which Gate 1 then checks one by one.) Procedure
+identification 4/4, memory across sessions 10/10.
 **Chat with GPT** (`docs/eval_chat_openai.md`): 8/8 replies passed Gate 1 at the first try, 8/8 had the expected
 effect, 8/8 cited only real sources; 7.8 s per turn, about 8,200 tokens, $0.075 for the 8 turns (local qwen2.5:3b:
 6/8, 69 s per turn).
@@ -515,6 +516,12 @@ specimens):
 |---|---|---|---|
 | Milestone-1 code | 8/17 | 46% | 0 |
 | Final (segmentation, MRZ, vision, second pass) | **17/17** | **89%** (8 shown for confirmation) | **0** |
+| GPT reads the documents (gpt-6.1-terra, effort low; 8.8 s per file instead of 52 s, $0.07 for 13 files) | **17/17** | 86% (19 shown for confirmation) | **0** |
+
+With GPT as the reader, a value is quoted from GPT's own transcription of a scan or photo, so code has no second
+reading to compare with: such values (except MRZ values, checked by their digits) and the name on Turkish ID cards
+(surname and given name on two lines, seen read as the first name only) wait for the user's confirmation. Before
+these two fixes the same run had one wrong value believed.
 
 **Chat assistant, live on a 4 GB GPU** (`docs/eval_chat.md`, 8 typical messages, `qwen2.5:3b`): 6/8 replies
 passed Gate 1 at the first try, and 7/8 had the expected effect. The other 2 safely fell back to the plan written

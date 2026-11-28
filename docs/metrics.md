@@ -86,8 +86,8 @@ Thirteen files with known values (text PDFs, scans, a phone photo, two documents
 | `docs/eval_rag_compare.md` | 2026-11-28 | live, bge-m3 (on the 4 GB laptop: a query takes ~0.7 s here, ~25 ms on Neda's M5) |
 | `docs/eval_live_tc_kimlik_first.md`, `docs/eval_live_tc_kimlik_renewal.md` | 2026-11-24 (Neda) | live, qwen3:4b |
 | `docs/eval_chat.md` | 2026-11-20 | live, qwen2.5:3b (written before the citation, reflection and cost columns) |
-| `docs/eval_documents.md` | 2026-11-20 | live, local models (written before the token and cost columns) |
+| `docs/eval_documents.md` | 2026-11-20 local; 2026-11-28 GPT (before and after the two fixes) | live |
 | `docs/eval_rag.md`, `docs/eval_routing.md`, `docs/eval_speed.md` | 2026-11-19 / 24 | live / offline |
 
-Still to run with a key: `python -m eval.run_eval --live --provider openai --k 3` (all packs, three runs each) and
-`python -m eval.document_eval --provider openai --label gpt-6.1-terra` (documents read by GPT).
+Still to run with a key, for more runs: `python -m eval.run_eval --live --provider openai --k 3` (all packs, three
+runs each, about $1.5).

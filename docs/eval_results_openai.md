@@ -10,8 +10,8 @@
 | system | runs | verdict_accuracy | unknown_kept_rate | fail_recall | date_errors | invented | valid_answer_rate | pass^k | pass@k | avg_llm_calls | avg_seconds | p95_seconds | avg_tokens | cost_usd |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | A | 7 | 0.829 | 0.0 | 0.0 | 0 | 0 | 0.571 | 1/7 | 0.143 | 0.0 | 0.007 | 0.009 | n/a | n/a |
-| B | 7 | 0.829 | 0.0 | 0.0 | 0 | 0 | 0.429 | 1/7 | 0.143 | 1.0 | 3.488 | 5.473 | 987 | $0.0111 |
-| D | 7 | 0.876 | 0.133 | 1.0 | 0 | 0 | 1.0 | 6/7 | 0.857 | 7.0 | 14.37 | 35.675 | 17,794 | $0.1395 |
+| B | 7 | 0.829 | 0.0 | 0.0 | 0 | 0 | 0.429 | 1/7 | 0.143 | 1.0 | 3.681 | 4.246 | 995 | $0.0114 |
+| D | 7 | 1.0 | 1.0 | 1.0 | 0 | 0 | 1.0 | 7/7 | 1.0 | 7.0 | 14.669 | 36.097 | 18,283 | $0.1431 |
 
 ## Agent behaviour (D)
 
@@ -25,7 +25,7 @@
 |---|---|---|---|---|
 | G01-first-ikamet | ikamet_first | ikamet_first | needs_user_input | True |
 | G02-no-procedure | None | None | answered | True |
-| G03-other-wording | ikamet_first | ikamet_first | needs_user_input | True |
+| G03-other-wording | ikamet_first | ikamet_first | answered | True |
 | G08-first-or-renewal-is-ambiguous | None | None | answered | True |
 
 ## Memory across sessions (Twin closed and reopened; offline policy)
@@ -34,4 +34,4 @@
 
 ## Scenarios where D failed
 
-- 07-unknown-information: planning (gate: passed, accuracy 0.133)
+- none

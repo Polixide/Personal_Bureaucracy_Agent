@@ -59,7 +59,7 @@
   ],
   "documents": [
     {"doc_type": "tc_kimlik_karti", "description": "Current T.C. identity card (front and back)",
-     "extracts": ["holder_name", "birth_date", {"field": "card_expiry_date", "from_field": "expiry_date"}],
+     "extracts": [{"field": "holder_name", "requires_confirmation": true}, "birth_date", {"field": "card_expiry_date", "from_field": "expiry_date"}],
      "titles": ["turkiye cumhuriyeti kimlik karti", "republic of turkiye identity card", "republic of turkey identity card"],
      "keywords": ["turkiye cumhuriyeti kimlik karti", "republic of turkiye identity card",
                   "republic of turkey identity card", "kimlik karti", "identity card", "t.c. kimlik no",

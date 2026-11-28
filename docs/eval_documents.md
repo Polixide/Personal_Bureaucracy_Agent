@@ -88,3 +88,46 @@ Values read wrong:
 
 After this rerun the totals of the vision table become: documents found 17/17, values read correctly 58/65 (89%),
 of which 8 to confirm, values believed wrong 0 (the partial name is shown for confirmation), values not read 6.
+
+## gpt-6.1-terra reads the documents (effort low), before the two fixes of 2026-11-28
+
+| file | kind | documents | correct (to confirm) | wrong | not read | seconds |
+|---|---|---|---|---|---|---|
+| D01-student-text | text | 1/1 | 6 | 0 | 1 | 5.7 |
+| D02-policy-values-on-page-2 | text | 1/1 | 5 (5) | 0 | 1 | 7.8 |
+| D03-insurance-scan | scan | 1/1 | 6 | 0 | 0 | 7.7 |
+| D04-card-fee-text | text | 1/1 | 1 (1) | 0 | 2 | 6.9 |
+| D05-student-and-insurance-in-one-pdf | multi | 2/2 | 11 | 0 | 2 | 7.0 |
+| D06-kimlik-card-text | text | 1/1 | 2 | 0 | 1 | 4.8 |
+| D07-kimlik-card-photo | photo | 1/1 | 2 | 1 | 0 | 12.5 |
+| D08-kimlik-card-and-fee-in-one-pdf | multi | 2/2 | 3 | 0 | 1 | 7.0 |
+| D09-nufus-and-fee-scanned-together | multi | 2/2 | 2 | 0 | 0 | 13.3 |
+| D10-passport-norway-scan | reference | 1/1 | 3 | 0 | 0 | 12.0 |
+| D11-passport-germany-scan | reference | 1/1 | 3 | 0 | 0 | 8.7 |
+| D12-passport-and-student-in-one-pdf | multi | 2/2 | 9 | 0 | 1 | 14.3 |
+| D13-entry-stamp-photo | reference | 1/1 | 2 (2) | 0 | 0 | 9.5 |
+
+documents found: 17/17 · values read correctly: 0.846 · of which to confirm: 8 · values read wrong: 1 · of which believed (not shown for confirmation): 1 · values not read: 9 · seconds per file: 9.0 · tokens per file: 3600 · estimated cloud cost: $0.0697
+
+Values read wrong:
+- D07-kimlik-card-photo: holder_name: read 'deniz', expected 'deniz ornek' (believed)
+
+## gpt-6.1-terra reads the documents (effort low), after the fixes: cloud-transcribed values and ID-card names wait for confirmation
+
+| file | kind | documents | correct (to confirm) | wrong | not read | seconds |
+|---|---|---|---|---|---|---|
+| D01-student-text | text | 1/1 | 6 | 0 | 1 | 5.2 |
+| D02-policy-values-on-page-2 | text | 1/1 | 5 (5) | 0 | 1 | 7.6 |
+| D03-insurance-scan | scan | 1/1 | 6 (6) | 0 | 0 | 11.3 |
+| D04-card-fee-text | text | 1/1 | 1 (1) | 0 | 2 | 8.0 |
+| D05-student-and-insurance-in-one-pdf | multi | 2/2 | 11 | 0 | 2 | 7.2 |
+| D06-kimlik-card-text | text | 1/1 | 2 | 0 | 1 | 3.3 |
+| D07-kimlik-card-photo | photo | 1/1 | 3 (1) | 0 | 0 | 10.7 |
+| D08-kimlik-card-and-fee-in-one-pdf | multi | 2/2 | 3 | 0 | 1 | 7.0 |
+| D09-nufus-and-fee-scanned-together | multi | 2/2 | 2 (2) | 0 | 0 | 11.6 |
+| D10-passport-norway-scan | reference | 1/1 | 3 (1) | 0 | 0 | 10.8 |
+| D11-passport-germany-scan | reference | 1/1 | 3 | 0 | 0 | 8.6 |
+| D12-passport-and-student-in-one-pdf | multi | 2/2 | 9 (1) | 0 | 1 | 12.9 |
+| D13-entry-stamp-photo | reference | 1/1 | 2 (2) | 0 | 0 | 9.7 |
+
+documents found: 17/17 · values read correctly: 0.862 · of which to confirm: 19 · values read wrong: 0 · of which believed (not shown for confirmation): 0 · values not read: 9 · seconds per file: 8.8 · tokens per file: 3629 · estimated cloud cost: $0.0699

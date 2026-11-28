@@ -177,3 +177,9 @@ def test_unknown_section_is_an_error_observation(store):
     seed(store, PASSPORT_TOO_SHORT)
     result, backend = run(store, [d("delegate_section", {"section_id": "visa"}), correct_final()])
     assert "Unknown section" in backend.calls[1]["messages"][-1]["content"] and result.status == "answered"
+
+
+def test_the_orchestrator_is_asked_to_claim_every_rule_that_is_not_pass():
+    """Live with GPT (2026-11-28): with 30 unknown rules the answer listed only 4 as claims (migration_plan 10.11)."""
+    from src.agent.prompts import ORCHESTRATOR_SYSTEM
+    assert 'Claim EVERY rule that is not "pass"' in ORCHESTRATOR_SYSTEM and '"unknown"' in ORCHESTRATOR_SYSTEM

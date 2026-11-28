@@ -257,6 +257,34 @@ def typed_options(backend: Backend | None) -> dict:
     return {"backend": backend, "max_context_chars": CLOUD_DOCUMENT_MAX_INPUT_CHARS}
 
 
+def is_mrz(snippet: str | None) -> bool:
+    """A machine-readable-zone line ("P<ITA...<<"): its values were checked by their check digits (mrz.py)."""
+    return bool(snippet) and "<<" in snippet
+
+
+def confirm_cloud_readings(observations: list[DocumentObservation], pages: list[TextPage],
+                           transcriber: CloudTranscriber | None) -> None:
+    """Values read from a scan or photo that the cloud model transcribed wait for the user's confirmation.
+
+    The quote of such a value is checked against the model's own transcription, so code has no independent reading
+    to compare with (seen live with GPT, 2026-11-28: "deniz" stored as the full name on an ID-card photo). MRZ values
+    keep their status: code checked their digits. Pages the local OCR read (the model failed) are not affected.
+    """
+    if transcriber is None:
+        return
+    cloud_pages = {page.number for page in pages if page.ocr} - set(transcriber.failed)
+    for observation in observations:
+        changed = 0
+        for index, fact in enumerate(observation.facts):
+            on_cloud_page = fact.page in cloud_pages if fact.page is not None else bool(set(observation.pages) & cloud_pages)
+            if on_cloud_page and not fact.requires_confirmation and not is_mrz(fact.snippet):
+                observation.facts[index] = fact.model_copy(update={"requires_confirmation": True})
+                changed += 1
+        if changed:
+            observation.notes.append(f"{changed} values read by the cloud model from a scan or photo: please confirm "
+                                     "them (there is no second, independent reading to compare with).")
+
+
 def reading_notes(observations: list[DocumentObservation], transcriber: CloudTranscriber | None) -> None:
     """Tell the user which pages the cloud model could not transcribe (the local OCR read them instead)."""
     note = transcriber.note() if transcriber else ""
@@ -292,6 +320,7 @@ def extract_file(path: str | Path, pack: Pack, doc_type: str | None = None, back
                 observations.append(look_at_pictures(observation, path, part, pack, backend))
     except EXTRACTION_ERRORS as error:
         return ExtractionResult(error=str(error))
+    confirm_cloud_readings(observations, read, transcriber)
     reading_notes(observations, transcriber)
     return ExtractionResult(observations=observations)
 

@@ -182,3 +182,27 @@ def test_a_scanned_insurance_read_in_the_cloud_is_still_checked_by_code(tmp_path
     assert observation.doc_type == "health_insurance_certificate"
     assert facts["insurance_policy_number"] == "DEMO-OCR-42"        # the page wins over the model's invention
     assert facts["insurance_end_date"] == date(2029, 6, 30)
+
+
+def test_values_from_pages_the_cloud_transcribed_wait_for_confirmation_except_mrz():
+    """Seen live with GPT (2026-11-28): a first name stored as the full name from an ID-card photo, believed, because
+    the quote was checked against the model's own transcription. Now such values wait for the user."""
+    from src.document_processing.extractor import TextPage
+    from src.document_processing.observations import DocumentObservation, FactProposal
+    from src.tools.extract_document import confirm_cloud_readings
+
+    class Transcriber:
+        failed = [3]                                  # page 3 was read by the local OCR instead
+    pages = [TextPage(number=1, text="photo", ocr=True), TextPage(number=2, text="typed", ocr=False),
+             TextPage(number=3, text="scan", ocr=True)]
+    facts = [FactProposal(field="holder_name", value="deniz", from_field="holder_name", page=1, snippet="Adı DENİZ"),
+             FactProposal(field="document_number", value="X1", from_field="document_number", page=1,
+                          snippet="P<ITAROSSI<<MARIO<<<<"),
+             FactProposal(field="issue_date", value="2026-01-01", from_field="issue_date", page=2, snippet="01.01.2026"),
+             FactProposal(field="expiry_date", value="2030-01-01", from_field="expiry_date", page=3, snippet="2030")]
+    observation = DocumentObservation(doc_type="id_card", facts=facts, pages=[1, 2, 3])
+    confirm_cloud_readings([observation], pages, Transcriber())
+    status = {fact.field: fact.requires_confirmation for fact in observation.facts}
+    assert status == {"holder_name": True, "document_number": False, "issue_date": False, "expiry_date": False}
+    assert any("please confirm" in note for note in observation.notes)
+    confirm_cloud_readings([observation], pages, None)            # local reading: nothing changes

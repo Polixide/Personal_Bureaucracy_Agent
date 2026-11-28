@@ -786,3 +786,12 @@ information (`general_information: true`). Cost of these checks: about $0.15.
 
 Test changed on purpose: `tests/test_agent.py::test_running_out_of_steps_falls_back` used 8 steps (the old budget);
 it now uses `MAX_STEPS` + the delegable sections of `ikamet_first` (14). New test in `tests/test_reflection.py`.
+
+### 10.11 Every non-pass rule claimed; documents read by GPT made safe
+| Seen live with GPT | Fix | Result |
+|---|---|---|
+| `07-unknown-information` (30 unknown rules): the answer listed 4 unknown rules as claims; verdict accuracy 0.876, unknown kept 0.13, 6/7. | `src/agent/prompts.py` `ORCHESTRATOR_SYSTEM`: claim every rule that is not "pass" (fail and unknown); Gate 1 checks each claim. The metric is unchanged. | Rerun (`docs/eval_results_openai.md`): verdict accuracy 1.0, unknown kept 1.0, fail recall 1.0, 7/7, same cost ($0.14). |
+| `document_eval --provider openai`: 17/17 documents, 85% correct, but one wrong value **believed**: "deniz" as the full name on an ID-card photo; after the first fix the same mistake on a text PDF. | `src/tools/extract_document.py` `confirm_cloud_readings`: values from pages the cloud transcribed wait for confirmation (not MRZ values, not pages the local OCR read); `procedures/tc_kimlik_*/procedure.json`: `holder_name` `requires_confirmation` (surname and given name on two lines). | Rerun (`docs/eval_documents.md`, both GPT sections kept): 17/17, 86% correct, 19 to confirm, **0 wrong, 0 believed**, 8.8 s per file, $0.07 for 13 files. |
+
+New tests: `tests/test_agent.py` (the claims instruction), `tests/test_documents_cloud.py` (cloud readings wait for
+confirmation, MRZ values do not). No expected value changed. Total cost of the GPT runs of 2026-11-28: about $1.
