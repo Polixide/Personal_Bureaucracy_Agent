@@ -35,7 +35,7 @@ def missing_items(pack: Pack, results: list[RuleResult]) -> list[MissingItem]:
     """One item per missing field, listing every unknown rule that needs it."""
     by_field: dict[str, list[str]] = {}
     for result in results:
-        for field in result.missing_fields:
+        for field in result.needed_fields:
             by_field.setdefault(field, []).append(result.rule_id)
     return [MissingItem(field=field, question=question_for(pack, field), rule_ids=rule_ids)
             for field, rule_ids in by_field.items()]

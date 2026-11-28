@@ -1132,7 +1132,8 @@
         "aliases": [
           "argentinian",
           "argentine",
-          "ARG"
+          "ARG",
+          "argentino"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1152,7 +1153,10 @@
         "key": "Austria",
         "aliases": [
           "austrian",
-          "AUT"
+          "AUT",
+          "Österreich",
+          "österreichisch",
+          "Republik Österreich"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1162,7 +1166,13 @@
         "key": "Belgium",
         "aliases": [
           "belgian",
-          "BEL"
+          "BEL",
+          "belge",
+          "belgisch",
+          "belgische",
+          "Belgique",
+          "België",
+          "Belgien"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1172,7 +1182,10 @@
         "key": "Brazil",
         "aliases": [
           "brazilian",
-          "BRA"
+          "BRA",
+          "brasileiro",
+          "brasileira",
+          "Brasil"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1192,7 +1205,9 @@
         "key": "Canada",
         "aliases": [
           "canadian",
-          "CAN"
+          "CAN",
+          "canadien",
+          "canadienne"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1202,7 +1217,9 @@
         "key": "Chile",
         "aliases": [
           "chilean",
-          "CHL"
+          "CHL",
+          "chileno",
+          "chilena"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1223,7 +1240,10 @@
         "key": "Croatia",
         "aliases": [
           "croatian",
-          "HRV"
+          "HRV",
+          "hrvatsko",
+          "Hrvatska",
+          "Republika Hrvatska"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1234,7 +1254,9 @@
         "aliases": [
           "czech",
           "czechia",
-          "CZE"
+          "CZE",
+          "Česká republika",
+          "Česko"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1244,7 +1266,9 @@
         "key": "Denmark",
         "aliases": [
           "danish",
-          "DNK"
+          "DNK",
+          "dansk",
+          "Danmark"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1254,7 +1278,8 @@
         "key": "Estonia",
         "aliases": [
           "estonian",
-          "EST"
+          "EST",
+          "Eesti"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1264,7 +1289,9 @@
         "key": "Finland",
         "aliases": [
           "finnish",
-          "FIN"
+          "FIN",
+          "Suomi",
+          "suomalainen"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1274,7 +1301,10 @@
         "key": "France",
         "aliases": [
           "french",
-          "FRA"
+          "FRA",
+          "française",
+          "français",
+          "République française"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1285,7 +1315,11 @@
         "aliases": [
           "german",
           "DEU",
-          "D"
+          "D",
+          "deutsch",
+          "deutsche",
+          "Deutschland",
+          "Bundesrepublik Deutschland"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1295,7 +1329,10 @@
         "key": "Greece",
         "aliases": [
           "greek",
-          "GRC"
+          "GRC",
+          "hellenic",
+          "Hellenic Republic",
+          "elliniki"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1305,7 +1342,9 @@
         "key": "Hungary",
         "aliases": [
           "hungarian",
-          "HUN"
+          "HUN",
+          "magyar",
+          "Magyarország"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1315,7 +1354,9 @@
         "key": "Ireland",
         "aliases": [
           "irish",
-          "IRL"
+          "IRL",
+          "Éire",
+          "Éireannach"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1335,7 +1376,11 @@
         "key": "Italy",
         "aliases": [
           "italian",
-          "ITA"
+          "ITA",
+          "italiana",
+          "italiano",
+          "Italia",
+          "Repubblica Italiana"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1366,7 +1411,10 @@
         "key": "Latvia",
         "aliases": [
           "latvian",
-          "LVA"
+          "LVA",
+          "Latvija",
+          "latvijas",
+          "Latvijas Republika"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1376,7 +1424,10 @@
         "key": "Lithuania",
         "aliases": [
           "lithuanian",
-          "LTU"
+          "LTU",
+          "Lietuva",
+          "lietuvos",
+          "Lietuvos Respublika"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1387,7 +1438,11 @@
         "aliases": [
           "dutch",
           "holland",
-          "NLD"
+          "NLD",
+          "Nederlandse",
+          "Nederlander",
+          "Nederland",
+          "Koninkrijk der Nederlanden"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1407,7 +1462,9 @@
         "key": "Norway",
         "aliases": [
           "norwegian",
-          "NOR"
+          "NOR",
+          "norsk",
+          "Norge"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1417,7 +1474,10 @@
         "key": "Poland",
         "aliases": [
           "polish",
-          "POL"
+          "POL",
+          "polskie",
+          "Polska",
+          "Rzeczpospolita Polska"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1427,7 +1487,10 @@
         "key": "Portugal",
         "aliases": [
           "portuguese",
-          "PRT"
+          "PRT",
+          "portuguesa",
+          "português",
+          "República Portuguesa"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1437,7 +1500,8 @@
         "key": "Romania",
         "aliases": [
           "romanian",
-          "ROU"
+          "ROU",
+          "română"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1457,7 +1521,9 @@
         "key": "Slovakia",
         "aliases": [
           "slovak",
-          "SVK"
+          "SVK",
+          "Slovenská republika",
+          "Slovensko"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1468,7 +1534,9 @@
         "aliases": [
           "slovenian",
           "slovene",
-          "SVN"
+          "SVN",
+          "Slovenija",
+          "Republika Slovenija"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1478,7 +1546,11 @@
         "key": "Spain",
         "aliases": [
           "spanish",
-          "ESP"
+          "ESP",
+          "española",
+          "español",
+          "España",
+          "Reino de España"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1488,7 +1560,9 @@
         "key": "Sweden",
         "aliases": [
           "swedish",
-          "SWE"
+          "SWE",
+          "svensk",
+          "Sverige"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1498,7 +1572,12 @@
         "key": "Switzerland",
         "aliases": [
           "swiss",
-          "CHE"
+          "CHE",
+          "schweizer",
+          "Schweiz",
+          "suisse",
+          "svizzera",
+          "svizzero"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",
@@ -1509,7 +1588,10 @@
         "aliases": [
           "british",
           "UK",
-          "GBR"
+          "GBR",
+          "British citizen",
+          "Great Britain",
+          "United Kingdom of Great Britain and Northern Ireland"
         ],
         "value": 90,
         "source_id": "GOV_MFA_VISA_INFO",

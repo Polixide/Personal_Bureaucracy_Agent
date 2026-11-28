@@ -3,7 +3,9 @@
 A missing fact makes a comparison UNKNOWN (None), never FAIL. Groups combine like this:
   all: False if any arg is False, else None if any is None, else True
   any: True if any arg is True, else None if any is None, else False
-Every argument is evaluated (no short-circuit) so the list of missing fields is complete.
+Every argument is evaluated (no short-circuit) so the list of missing fields is complete (`missing_fields`, the
+regression oracle compares it). `needed_fields` keeps only the fields that can still change the verdict, and is what
+the plan asks: once "visa_required is false" makes an "any" group true, the visa page inside it is not needed.
 This module never mentions a specific rule: everything comes from the pack.
 """
 from datetime import date, timedelta
@@ -101,6 +103,22 @@ def evaluate_condition(condition: Condition, facts: FactMap, missing: set[str]) 
     return _compare(condition.op, left, right)
 
 
+def still_needed(condition: Condition, facts: FactMap) -> set[str]:
+    """The unknown fields that can still change this condition's truth: none in a part that is already decided.
+
+    In "visa_required is false OR visa page present", a known "no visa needed" decides the group, so the visa page
+    is not needed; while the group is unknown, each of its unknown parts adds what it needs.
+    """
+    missing: set[str] = set()
+    if evaluate_condition(condition, facts, missing) is not None:
+        return set()
+    if condition.op in ("all", "any"):
+        return set().union(*(still_needed(arg, facts) for arg in condition.args))
+    if condition.op == "not" and condition.arg is not None:
+        return still_needed(condition.arg, facts)
+    return missing
+
+
 def _status(truth: Truth) -> str:
     """Map three-valued truth to a rule status."""
     if truth is None:
@@ -116,6 +134,7 @@ def evaluate_rule(rule: Rule, facts: FactMap) -> RuleResult:
         rule_id=rule.rule_id, section=rule.section, description=rule.description,
         status=_status(truth), severity=rule.severity,
         missing_fields=sorted(missing) if truth is None else [],
+        needed_fields=sorted(still_needed(rule.condition, facts)) if truth is None else [],
         source_ids=list(rule.source_ids), rule_status=rule.status)
 
 

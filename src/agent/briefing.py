@@ -11,8 +11,9 @@ values to confirm, actions waiting for approval) into one ordered plan:
   7. try      when nothing blocks: the official step in the sandbox.
 What the pack marks as later (sections about steps after the application, fields asked "later") is kept apart in
 `later`, and fields the pack never asks (computed, read from documents only, published by an office) are not
-questions. A yes/no question that a missing document answers ("Do you have a copy of your passport page?") becomes
-an upload step instead.
+questions. A question that a document not read yet would answer ("Do you have a copy of your passport page?", the
+nationality, a deadline computed from the entry stamp) or make unnecessary (the visa page, when the passport may show
+no visa is needed) becomes an upload step instead; values the Twin already has are never asked again.
 The assistant (src/agent/chat.py) explains this plan in plain words and answers questions about it. Without
 the model, `briefing_markdown` is the answer, so the user always has the plan.
 """
@@ -22,7 +23,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.models import Pack, RuleResult, Section
+from src.models import Condition, Pack, Rule, RuleResult, Section
 from src.twin.facts import FactView, provisional_values
 from src.twin.models import ProposedAction, TwinDocument
 
@@ -91,12 +92,12 @@ def count_status(results: list[RuleResult]) -> dict[str, int]:
 
 
 def missing_fields(results: list[RuleResult]) -> list[str]:
-    """Fields that unknown rules wait for, without duplicates, in rule order."""
+    """Fields that unknown rules still need (their verdict can change), without duplicates, in rule order."""
     fields: list[str] = []
     for result in results:
         if result.status != "unknown":
             continue
-        for field in result.missing_fields:
+        for field in result.needed_fields:
             if field not in fields:
                 fields.append(field)
     return fields
@@ -122,17 +123,22 @@ def derived_inputs(pack: Pack, field: str, seen: set[str] | None = None) -> list
     return inputs
 
 
-def askable_fields(pack: Pack, missing: list[str], when: str = "now") -> list[str]:
+def askable_fields(pack: Pack, missing: list[str], when: str = "now", have: set[str] | None = None) -> list[str]:
     """Fields the user can answer now (or `when`="later"). A derived field is replaced by the fields it comes from;
     a computed date (STATABLE_OPS) with its own question may also be answered directly, after its inputs.
 
-    Fields the pack marks ask="never" (computed, read from documents only, published by an office) are left out.
+    Fields the pack marks ask="never" (computed, read from documents only, published by an office) are left out, and
+    so are the inputs the Twin already has (`have`): with the nationality read, a missing end of legal stay waits
+    for the entry date only (seen live, 2026-11-28: the nationality was asked again).
     """
     derived = {spec.field: spec for spec in pack.procedure.derived}
+    have = have or set()
     asked: list[str] = []
     for field in missing:
         statable = field in derived and derived[field].op in STATABLE_OPS
         for name in derived_inputs(pack, field) + ([field] if statable else []):
+            if name in have:
+                continue
             spec = pack.field(name)
             direct = name not in derived or (name == field and statable and bool(spec and spec.question))
             if name not in asked and direct and spec is not None and spec.ask == when:
@@ -201,8 +207,8 @@ def wanted_fields(pack: Pack, results: list[RuleResult]) -> list[str]:
     for result in results:
         if result.status != "unknown":
             continue
-        for field in result.missing_fields:
-            only_optional = field in optional and not set(result.missing_fields) <= optional
+        for field in result.needed_fields:
+            only_optional = field in optional and not set(result.needed_fields) <= optional
             if not only_optional and field not in fields:
                 fields.append(field)
     return fields
@@ -239,7 +245,10 @@ class Question(BaseModel):
     question: str
     rule_ids: list[str]
     documents: list[str] = Field(default_factory=list)   # doc types whose upload answers it
-    upload_instead: bool = False   # a document not read yet would give it: ask for the upload, not the value
+    # Not asked now: a document not read yet would give it or make it unnecessary (waits_for), or a value it is
+    # computed from waits for the user's check. The plan asks for the upload (or the check) instead of the value.
+    upload_instead: bool = False
+    waits_for: list[str] = Field(default_factory=list)   # doc types not read yet that would give or decide it
     choices: dict[str, str] = Field(default_factory=dict)   # text shown -> value stored
 
 
@@ -300,30 +309,126 @@ def requirement(pack: Pack, result: RuleResult) -> Requirement:
 
 
 def open_questions(pack: Pack, results: list[RuleResult], waiting: set[str] | None = None,
-                   documents: list[TwinDocument] | None = None, when: str = "now") -> list[Question]:
+                   documents: list[TwinDocument] | None = None, when: str = "now",
+                   known: set[str] | None = None) -> list[Question]:
     """One question per askable field, with the rules waiting for it and the documents that would answer it.
 
     when="now": today's sections; when="later": fields asked later, and today's fields of the later sections.
+    known: the fields the Twin has a value for (never asked again, also not as inputs of a computed value).
     """
+    waiting = waiting or set()
+    have = (known or set()) | waiting
     if when == "now":
-        mine, fields = now_results(pack, results), askable_fields(pack, missing_fields(now_results(pack, results)))
+        mine = now_results(pack, results)
+        fields = askable_fields(pack, missing_fields(mine), have=have)
     else:
         mine = user_results(pack, results)
-        fields = askable_fields(pack, missing_fields(mine), "later")
-        fields += [f for f in askable_fields(pack, missing_fields(later_results(pack, results))) if f not in fields]
+        fields = askable_fields(pack, missing_fields(mine), "later", have)
+        fields += [f for f in askable_fields(pack, missing_fields(later_results(pack, results)), have=have)
+                   if f not in fields]
     read = {document.doc_type for document in documents or [] if document.status == "analyzed"}
-    questions = []
-    for field in fields:
-        if field in (waiting or set()):      # a value already waits for the user's check: the confirm step asks it
-            continue
-        rule_ids = [r.rule_id for r in mine if r.status == "unknown" and (field in r.missing_fields or
-                    any(field in spec.args for spec in pack.procedure.derived if spec.field in r.missing_fields))]
-        doc_types = document_types_for(pack, [field])
-        spec = pack.field(field)
-        instead = bool(doc_types) and not read & set(doc_types)     # a document not read yet gives it: upload
-        questions.append(Question(field=field, question=field_question(pack, field), rule_ids=rule_ids,
-                                  documents=doc_types, upload_instead=instead, choices=spec.choices))
-    return questions
+    return [question_for(pack, field, mine, have, waiting, read) for field in fields if field not in waiting]
+
+
+def question_for(pack: Pack, field: str, mine: list[RuleResult], have: set[str], waiting: set[str],
+                 read: set[str]) -> Question:
+    """The question of one field, asked now only when no document still to read would give or decide it."""
+    rule_ids = [r.rule_id for r in mine if r.status == "unknown"
+                and any(field == name or field in derived_inputs(pack, name) for name in r.needed_fields)]
+    pending = unread_documents(pack, field, have, read)
+    deciding = exemption_documents(pack, [pack.rule(rule_id) for rule_id in rule_ids], field, have, read)
+    later = inputs_to_learn(pack, field, have) or deciding is None
+    return Question(field=field, question=field_question(pack, field), rule_ids=rule_ids,
+                    documents=document_types_for(pack, [field]), choices=pack.field(field).choices,
+                    upload_instead=bool(pending or deciding or later),
+                    waits_for=pending + [doc_type for doc_type in deciding or [] if doc_type not in pending])
+
+
+def learnable(pack: Pack, field: str) -> bool:
+    """A value the Twin can still get: a document gives it, or the user can be asked for it."""
+    spec = pack.field(field)
+    return bool(document_types_for(pack, [field])) or (spec is not None and spec.ask != "never" and bool(spec.question))
+
+
+def inputs_to_learn(pack: Pack, field: str, have: set[str]) -> bool:
+    """A computed value (a date the user may also state) whose inputs are not all known yet: ask or read the inputs
+    first, and the value itself only if code still cannot compute it (a nationality not in the visa table).
+
+    Without this, an unread nationality asked both the nationality and the end of the legal stay computed from it.
+    A value waiting for the user's check is in `have`: the check comes first, then code computes.
+    """
+    inputs = derived_inputs(pack, field)
+    return inputs != [field] and any(name not in have and learnable(pack, name) for name in inputs)
+
+
+def unread_documents(pack: Pack, field: str, have: set[str], read: set[str]) -> list[str]:
+    """Documents not read yet that would give a missing input of `field` (the field itself when it is not derived).
+
+    A computed date waits for every document it comes from: with only the passport read, the end of the legal stay
+    is not asked, because the entry stamp still to upload lets code compute it.
+    """
+    pending: list[str] = []
+    for name in derived_inputs(pack, field):
+        doc_types = document_types_for(pack, [name])
+        if name not in have and doc_types and not read & set(doc_types):
+            pending += [doc_type for doc_type in doc_types if doc_type not in pending]
+    return pending
+
+
+def exemption_documents(pack: Pack, rules: list[Rule | None], field: str, have: set[str],
+                        read: set[str]) -> list[str] | None:
+    """What may still make the question unnecessary, in every rule that waits for it: [] when nothing does.
+
+    In an "any" group, the field sits beside an exemption (`visa_required` equals false) whose value is not known yet:
+    the passport tells whether a visa was needed, so "do you have the visa page?" waits for it. Returns the documents
+    not read yet that would decide (the passport), or None when the deciding value is a question to answer first
+    ("Did you need a visa?"). A question that itself decides whether a document is needed ("do you have to pay the
+    fee?") is not held back.
+    """
+    found: list[str] = []
+    rules = [rule for rule in rules if rule is not None]
+    if not rules:
+        return []
+    for rule in rules:
+        exemptions = [name for group in any_groups(rule.condition)
+                      if any(field in condition_fields(child) for child in group.args)
+                      for name in [exemption_field(child) for child in group.args]
+                      if name is not None and name != field and name not in have and learnable_value(pack, name)]
+        if not exemptions:
+            return []                  # this rule needs the answer whatever comes later
+        for name in exemptions:
+            found += [doc_type for doc_type in unread_documents(pack, name, have, read) if doc_type not in found]
+    return found or None
+
+
+def learnable_value(pack: Pack, field: str) -> bool:
+    """A field (computed or not) the Twin can still learn: itself or one of the fields it comes from is learnable."""
+    return learnable(pack, field) or any(learnable(pack, name) for name in derived_inputs(pack, field) if name != field)
+
+
+def any_groups(condition: Condition) -> list[Condition]:
+    """The "any" nodes of a condition tree."""
+    groups = [condition] if condition.op == "any" else []
+    for child in condition.args + ([condition.arg] if condition.arg is not None else []):
+        groups += any_groups(child)
+    return groups
+
+
+def condition_fields(condition: Condition) -> set[str]:
+    """Every field a condition tree reads."""
+    names = {name for name in (condition.field, condition.other_field) if name}
+    for child in condition.args + ([condition.arg] if condition.arg is not None else []):
+        names |= condition_fields(child)
+    return names
+
+
+def exemption_field(condition: Condition) -> str | None:
+    """The field of a test that holds when something is NOT needed (`x` equals false, or not `x`)."""
+    if condition.op == "eq" and condition.value is False:
+        return condition.field
+    if condition.op == "not" and condition.arg is not None and condition.arg.op == "is_true":
+        return condition.arg.field
+    return None
 
 
 def values_to_check(view: FactView) -> list[ValueToCheck]:
@@ -354,7 +459,8 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
     problems = [requirement(pack, r) for r in today if r.status == "fail" and r.severity == "blocking"]
     advice = [requirement(pack, r) for r in today if r.status == "fail" and r.severity != "blocking"]
     waiting = {fact.field for fact in view.unconfirmed}
-    questions = open_questions(pack, results, waiting, documents)
+    known = set(view.values) | set(view.conflicts)
+    questions = open_questions(pack, results, waiting, documents, known=known)
     to_check = values_to_check(view)
     conflicts = {field: [str(v) for v in values] for field, values in view.conflicts.items()}
     pending = [{"action_id": p.action_id, "title": p.title, "tool": p.tool} for p in proposals
@@ -369,7 +475,7 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
         documents_total=sum(not row.optional for row in rows),
         documents=rows, sections=sections, problems=problems, advice=advice, questions=questions, to_check=to_check,
         conflicts=conflicts, pending=pending, steps=[], rule_status={r.rule_id: r.status for r in mine},
-        later=open_questions(pack, results, waiting, documents, "later"),
+        later=open_questions(pack, results, waiting, documents, "later", known),
         known=known_values(pack, view),
         computed=[name for name in view.derived if name in view.values and name not in HIDDEN_VALUES],
         provisional={name: shown_text(value) for name, value in provisional_values(pack, view, documents).items()
@@ -487,7 +593,7 @@ def upload_first(briefing: Briefing) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for question in briefing.questions:
         if question.upload_instead:
-            for doc_type in question.documents:
+            for doc_type in question.waits_for:
                 found.setdefault(labels.get(doc_type, doc_type), []).append(question.field)
     return found
 

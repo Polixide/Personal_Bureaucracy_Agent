@@ -263,8 +263,8 @@ def rule_label(result: RuleResult) -> str:
 def rule_line(result: RuleResult) -> str:
     """One requirement as a line of text: icon, requirement, and what is still needed to decide it."""
     line = f"{STATUS_ICONS[result.status]} {rule_label(result)}"
-    if result.missing_fields:
-        line += f" *(waiting for: {', '.join(readable(field) for field in result.missing_fields)})*"
+    if result.needed_fields:
+        line += f" *(waiting for: {', '.join(readable(field) for field in result.needed_fields)})*"
     return line
 
 

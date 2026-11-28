@@ -54,7 +54,7 @@ def summarize(procedure_id: str, section_id: str | None, results: list[RuleResul
         elif result.status == "fail":
             output.failing[result.rule_id] = result.source_ids
         else:
-            output.unknown[result.rule_id] = result.missing_fields
+            output.unknown[result.rule_id] = result.needed_fields
         if result.blocked_by:
             output.blocked_by[result.rule_id] = result.blocked_by
         if result.severity != "blocking":

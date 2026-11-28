@@ -30,8 +30,8 @@ def _actions(pack: Pack, results: list[RuleResult]) -> list[NextAction]:
             actions.append(NextAction(title=f"Correct the problem with {name} ({result.rule_id})", ref=result.rule_id))
     asked: set[str] = set()
     for result in results:
-        if result.status == "unknown" and result.severity == "blocking" and result.missing_fields:
-            field = next((name for name in result.missing_fields if name not in asked), None)
+        if result.status == "unknown" and result.severity == "blocking" and result.needed_fields:
+            field = next((name for name in result.needed_fields if name not in asked), None)
             if field is None:
                 continue
             asked.add(field)

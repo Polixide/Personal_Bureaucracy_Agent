@@ -32,6 +32,9 @@ sandbox uses it for stage checks.
   saying "you fail".
 - **No short-circuit.** Every branch is evaluated so that `missing_fields` lists *everything* still needed.
   The milestone-1 engine did the same, and the regression oracle depends on it.
+- **`needed_fields` is what the plan asks.** It keeps only the missing fields that can still change the verdict
+  (`still_needed`): in "visa_required is false OR visa page present", once the passport shows no visa is needed the
+  visa page is not needed, although it is still in `missing_fields`.
 - **No rule ids in the code.** Every rule comes from `procedures/<id>/rules.json`, so a new procedure needs no
   engine change.
 - **Dependencies do not change verdicts.** They are reported in `blocked_by` only.

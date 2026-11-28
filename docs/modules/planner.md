@@ -44,3 +44,10 @@ python -m pytest -q tests/test_planner.py tests/test_app.py -k "planner or now_b
 ## Known limits
 - The model orders at most `PLAN_MAX_STEPS` (5) of the first `PLAN_CANDIDATES` (12) candidates.
 - Gate 1's text checks are English patterns, like the rest of Gate 1.
+
+## Which questions reach the plan (2026-11-28)
+The candidate steps come from `src/agent/briefing.py`, which asks a value only when nothing else gives it: never a
+value the Twin has (also not as the input of a missing date), never a value a document still to read gives (a date
+computed from the passport and the entry stamp waits for both), the inputs before the value computed from them,
+and not a question an exemption still to learn makes unnecessary (the visa page waits for the passport). What waits
+for a document is in `STATE.upload_first`, so the model asks for the upload instead.

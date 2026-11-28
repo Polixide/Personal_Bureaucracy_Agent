@@ -37,7 +37,7 @@ def simulate(pack: Pack, values: FactMap, stage_id: str) -> SimulationOutcome:
     required = required_rules(pack, stage.requires)
     results = {r.rule_id: r for r in evaluate_rules(pack, values) if r.rule_id in required}
     failing = [rule_id for rule_id in required if results[rule_id].status == "fail"]
-    unknown = {rule_id: results[rule_id].missing_fields for rule_id in required if results[rule_id].status == "unknown"}
+    unknown = {rule_id: results[rule_id].needed_fields for rule_id in required if results[rule_id].status == "unknown"}
     accepted = not failing and not unknown
     if accepted:
         message = f"The mock portal would accept '{stage.title}'. {SIMULATION_NOTE}"

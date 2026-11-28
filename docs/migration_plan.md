@@ -863,3 +863,17 @@ after running his app and taking screenshots of it.
 
 Checked in Edge on a scratch Twin (welcome, overview, documents with a synthetic student certificate, the editor).
 
+### 10.16 The plan does not ask what the documents and the Twin already give (user feedback 2026-11-28)
+"When the agent makes the plan it asks things like 'when does your visa-free period end?', but it should know them
+from the documents and the agent's state." Reproduced on synthetic states; four causes, all in code (not the model):
+
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/briefing.py` | **adapt**: `askable_fields(..., have)` skips inputs the Twin has; `question_for` asks a field now only when no document still to read gives it (`unread_documents`: a computed date waits for *every* document it comes from), its inputs are known (`inputs_to_learn`: the nationality before the dates computed from it) and no exemption still to learn makes it unnecessary (`exemption_documents`: the visa page waits for the passport or for "Did you need a visa?"); `Question.waits_for` names those documents and feeds `STATE.upload_first`. A question that itself decides whether a document is needed ("do you have to pay the fee?") is not held back. | 1) with the passport read, a missing end of legal stay asked the nationality again; 2) one of passport / entry stamp read was enough to ask the end of the legal stay, which code computes once the other is read; 3) the visa page was asked of an Italian and before the passport. |
+| `src/rules.py`, `src/models.py` | **adapt**: `RuleResult.needed_fields` (`still_needed`): the missing fields that can still change the verdict, none inside a part already decided. Used by the plan, the fallback, the findings, the `evaluate_rules` tool, the sandbox and the Details view. `missing_fields` is unchanged. | "visa_required is false" already decides the "any" group, so the visa page is not needed. `missing_fields` stays complete because `tests/test_rules.py` and the legacy oracle snapshot (never edited) compare it. |
+| `procedures/ikamet_first/procedure.json` | **adapt (data)**: 82 aliases in `tables.visa_free_days`, the nationality as passports print it in their own language (ITALIANA, DEUTSCH, FRANÇAISE, ESPAÑOLA, BRITISH CITIZEN, NEDERLANDSE...). Values and quotes unchanged. | 4) an Italian passport prints "ITALIANA": the lookup failed, so the visa-free days and the end of the legal stay stayed unknown and were asked although both documents were read. |
+
+Synthetic İkamet states, questions asked now: passport only 19 -> 15, entry stamp only 18 -> 15, nationality not read 20 -> 16
+(the nationality, not also the dates computed from it), nationality not in the table 20 -> 17. Tests: 12 new
+(`tests/test_state_use.py`, `tests/test_rules.py`), all failing on the previous code; no existing test changed.
+

@@ -151,3 +151,64 @@ def test_answers_implied_by_documents_are_not_asked():
     assert state["known_facts"]["entered_with_passport"] == "True"      # the stamp is in the passport
     assert state["known_facts"]["visa_required"] == "False"             # 90 visa-free days for this nationality
     assert {"entered_with_passport", "visa_required"} <= set(state["computed_by_code"])
+
+
+# ------------------------------------------------------------ the plan asks only what nothing else gives --
+# User feedback (2026-11-28): "the plan asks when my visa-free period ends, but it should know it from the documents
+# and the state". Four causes, each tested below.
+ITALIAN_PASSPORT = {"nationality": "Italian", "passport_expiry_date": "2030-05-01", "passport_id_page_present": True}
+ENTRY_STAMP = {"latest_entry_date": "2026-09-10", "turkey_entry_page_present": True, "entry_stamp_present": True}
+BOTH = ["passport_identity_page", "turkiye_entry_stamp"]
+
+
+def asked_now(briefing) -> set[str]:
+    return {q.field for q in briefing.questions if not q.upload_instead}
+
+
+def test_a_value_the_twin_has_is_not_asked_as_the_input_of_a_missing_date():
+    """Cause 1: with the passport read, a missing end of legal stay asked the nationality again."""
+    briefing = briefing_with(ITALIAN_PASSPORT, ["passport_identity_page"])
+    assert "nationality" not in {q.field for q in briefing.questions}
+
+
+def test_a_computed_date_waits_for_every_document_it_comes_from():
+    """Cause 2: one of the two documents read was enough to ask the end of the legal stay."""
+    for facts, read, still_to_read in ((ITALIAN_PASSPORT, ["passport_identity_page"], "turkiye_entry_stamp"),
+                                       (ENTRY_STAMP, ["turkiye_entry_stamp"], "passport_identity_page")):
+        briefing = briefing_with(facts, read)
+        assert "legal_stay_expiry_date" not in asked_now(briefing)
+        waiting = {q.field: q.waits_for for q in briefing.questions}
+        assert still_to_read in waiting["legal_stay_expiry_date"]
+    assert "legal_stay_expiry_date" not in asked_now(briefing_with(ITALIAN_PASSPORT | ENTRY_STAMP, BOTH))
+
+
+def test_inputs_are_asked_before_the_value_computed_from_them():
+    """The nationality was not read: ask it, not also the dates and the visa computed from it."""
+    briefing = briefing_with({"passport_id_page_present": True} | ENTRY_STAMP, BOTH)
+    asked = asked_now(briefing)
+    assert "nationality" in asked
+    assert not {"legal_stay_expiry_date", "visa_required", "visa_page_present"} & asked
+
+
+def test_a_nationality_not_in_the_table_asks_the_visa_and_the_end_of_stay_once():
+    briefing = briefing_with(ITALIAN_PASSPORT | ENTRY_STAMP | {"nationality": "Mexican"}, BOTH)
+    asked = asked_now(briefing)
+    assert {"legal_stay_expiry_date", "visa_required"} <= asked and "nationality" not in asked
+    assert "visa_page_present" not in asked        # only after "Did you need a visa?" says yes
+
+
+def test_a_question_an_exemption_makes_unnecessary_is_not_asked():
+    """Cause 3: "do you have the visa page?" was asked of an Italian (no visa needed) and before the passport."""
+    assert "visa_page_present" not in asked_now(briefing_with({}, []))                       # the passport decides
+    italian = briefing_with(ITALIAN_PASSPORT, ["passport_identity_page"])         # entry stamp not read yet
+    assert "visa_page_present" not in {q.field for q in italian.questions}           # not needed at all
+    assert "fee_payment_required" in asked_now(briefing_with({}, []))     # it decides whether the receipt is needed
+
+
+@pytest.mark.parametrize("printed", ["ITALIANA", "Repubblica Italiana", "DEUTSCH", "FRANÇAISE", "ESPAÑOLA",
+                                     "BRITISH CITIZEN", "NEDERLANDSE"])
+def test_the_nationality_as_passports_print_it_finds_the_visa_free_days(printed):
+    """Cause 4: an Italian passport prints "ITALIANA"; the table knew only Italian / Italy / ITA."""
+    assert table_value(PACK, "visa_free_days", printed) == 90
+    state = state_of(ENTRY_STAMP | {"nationality": printed})
+    assert state["known_facts"]["legal_stay_expiry_date"] == "2026-12-09"

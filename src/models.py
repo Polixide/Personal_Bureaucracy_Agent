@@ -315,6 +315,8 @@ class RuleResult(StrictModel):
     status: RuleStatus
     severity: Severity
     missing_fields: list[str] = Field(default_factory=list)
+    # The missing fields that can still change the verdict (none inside a part already decided): what is asked.
+    needed_fields: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
     rule_status: VerificationStatus
     blocked_by: list[str] = Field(default_factory=list)

@@ -9,7 +9,7 @@ import pytest
 
 from src.models import Condition
 from src.pack import coerce_fact, load_pack
-from src.rules import all_of, any_of, evaluate_condition, evaluate_rules, required_rules
+from src.rules import all_of, any_of, evaluate_condition, evaluate_rules, required_rules, still_needed
 
 PACK = load_pack("ikamet_first")
 
@@ -166,3 +166,16 @@ def test_evaluation_does_not_change_the_fact_map():
     facts = {"is_in_turkiye": True}
     evaluate_rules(PACK, facts)
     assert facts == {"is_in_turkiye": True}
+
+
+def test_needed_fields_leave_out_what_can_no_longer_change_the_verdict():
+    """missing_fields stay complete (the legacy oracle compares them); needed_fields are what the plan asks."""
+    condition = cond({"op": "all", "args": [{"op": "is_true", "field": "page"},
+                                            {"op": "any", "args": [{"op": "eq", "field": "visa", "value": False},
+                                                                   {"op": "is_true", "field": "visa_page"}]}]})
+    assert still_needed(condition, {"visa": False}) == {"page"}             # no visa needed: the visa page is not
+    assert still_needed(condition, {}) == {"page", "visa", "visa_page"}
+    assert still_needed(condition, {"page": False}) == set()                # already failed
+    missing: set[str] = set()
+    evaluate_condition(condition, {"visa": False}, missing)
+    assert missing == {"page", "visa_page"}
