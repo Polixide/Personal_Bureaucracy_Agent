@@ -308,7 +308,8 @@ def _check_procedure_refs(pack: Pack) -> list[Issue]:
                 issues.append(Issue(code="UNKNOWN_FIELD", message=f"extracts {extract.field!r}", item=document.doc_type))
     for derived in procedure.derived:
         for name in [derived.field] + derived.args:
-            if pack.field(name) is None:
+            constant = derived.op == "add_days" and name.strip().lstrip("-").isdigit()   # "-60": a number of days
+            if pack.field(name) is None and not constant:
                 issues.append(Issue(code="UNKNOWN_FIELD", message=f"derived uses {name!r}", item=derived.field))
         if derived.op == "document_complete" and pack.document(derived.doc_type) is None:
             issues.append(Issue(code="UNKNOWN_DOCUMENT", message=f"{derived.doc_type!r}", item=derived.field))

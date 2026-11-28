@@ -116,7 +116,8 @@ class DerivedField(StrictModel):
     ops: months_between(start, end), true_if_all(fields...), document_complete(doc_type, required),
     today() (the evaluation date), missing_documents(doc_types) (how many of these documents are not read yet) and
     documents_complete(doc_types) (all of them are read). The last two stay unknown until a first document is read.
-    add_days(date_field, days_field): a date plus a number of days (a deadline: entry date + visa-free days).
+    add_days(date_field, days): a date plus a number of days, given as a field or as a number written in the pack
+    ("-60"): a deadline such as entry date + visa-free days, or passport expiry - 60 days.
     lookup(key_field) with `table`: the value of the pack table row whose key or alias equals the field's value
     (case, accents and punctuation ignored); unknown when no row matches.
     An explicit value of the field (a document, an answer) always wins over the derivation.

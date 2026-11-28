@@ -418,6 +418,12 @@
       "question": "When does your passport expire?"
     },
     {
+      "name": "latest_permit_end_for_passport",
+      "type": "date",
+      "question": "",
+      "ask": "never"
+    },
+    {
       "name": "requested_permit_end_date",
       "type": "date",
       "question": "Until which day do you ask for the permit?"
@@ -1102,6 +1108,11 @@
       "field": "legal_stay_expiry_date",
       "op": "add_days",
       "args": ["latest_entry_date", "visa_free_days"]
+    },
+    {
+      "field": "latest_permit_end_for_passport",
+      "op": "add_days",
+      "args": ["passport_expiry_date", "-60"]
     }
   ],
   "tables": {

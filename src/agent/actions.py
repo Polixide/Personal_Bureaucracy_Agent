@@ -48,9 +48,14 @@ def form_suggestions(pack: Pack, view: FactView) -> list[Suggestion]:
 
 
 def reminder_suggestions(pack: Pack, view: FactView, today: date) -> list[Suggestion]:
-    """Upcoming dates the Twin knows, nearest first: a calendar file for each."""
+    """Upcoming dates the Twin knows, nearest first: a calendar file for each.
+
+    A date code computes only as a limit (derived, with no question: "latest permit end your passport allows") is
+    not an event to remember; a computed deadline the user may also state (the end of the legal stay) is.
+    """
+    internal = {spec.field for spec in pack.procedure.derived if not (pack.field(spec.field) and pack.field(spec.field).question)}
     upcoming = sorted((value, field.name) for field in pack.procedure.fields
-                      if field.type == "date" and field.name not in SKIPPED_DATES
+                      if field.type == "date" and field.name not in SKIPPED_DATES and field.name not in internal
                       for value in [view.values.get(field.name)] if isinstance(value, date) and value >= today)
     found = []
     for day, name in upcoming[:MAX_REMINDERS]:

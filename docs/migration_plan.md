@@ -821,3 +821,9 @@ as a field without a question; it has one now, so the example is `student_id` (s
 `tests/test_state_use.py` (14). Other packs get the values in STATE at once; their own computable deadlines (e.g.
 the extension window before a permit expires) can be added as `add_days` derivations in their packs.
 
+Same day, also generic: `add_days` takes a number written in the pack ("-60"); both İkamet packs compute
+`latest_permit_end_for_passport = passport_expiry_date - 60 days` (R006 / EXT004), so the agent can say until when
+the passport allows the permit. `src/agent/actions.py`: a date code computes only as a limit (derived, without a
+question) is not offered as a calendar reminder; a computed deadline the user may also state is. `chat_eval` with GPT
+on 10 messages (C9, C10 included): 10/10 passed Gate 1 at the first try with the expected effect ($0.083).
+

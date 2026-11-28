@@ -104,11 +104,19 @@ def _derive(pack: Pack, rule: DerivedField, values: dict[str, FactValue], docume
     if rule.op in ("missing_documents", "documents_complete"):
         return _document_count(rule, documents)
     if rule.op == "add_days":
-        start, days = (values.get(name) for name in rule.args)
+        start, days = values.get(rule.args[0]), day_count(rule.args[1], values)
         return add_days(start, days)
     if rule.op == "lookup":
         return table_value(pack, rule.table, values.get(rule.args[0]))
     raise ValueError(f"Unknown derivation {rule.op!r}")
+
+
+def day_count(arg: str, values: dict[str, FactValue]) -> FactValue | None:
+    """add_days' second argument: a whole number written in the pack ("-60") or a field holding one."""
+    text = arg.strip()
+    if text.lstrip("-").isdigit():
+        return int(text)
+    return values.get(arg)
 
 
 def add_days(start: Any, days: Any) -> date | None:

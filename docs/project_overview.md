@@ -505,9 +505,11 @@ and never invented a date or a rule; no fallback, no loop. (A first run gave 0.8
 unknown the reply listed only 4 of them as claims, and the metric counts an unlisted rule as "pass". The orchestrator
 is now asked to claim every rule that is not "pass", which Gate 1 then checks one by one.) Procedure
 identification 4/4, memory across sessions 10/10.
-**Chat with GPT** (`docs/eval_chat_openai.md`): 8/8 replies passed Gate 1 at the first try, 8/8 had the expected
-effect, 8/8 cited only real sources; 7.8 s per turn, about 8,200 tokens, $0.075 for the 8 turns (local qwen2.5:3b:
-6/8, 69 s per turn).
+**Chat with GPT** (`docs/eval_chat_openai.md`, 10 messages): 10/10 replies passed Gate 1 at the first try, 10/10 had
+the expected effect, 10/10 cited only real sources; 9.2 s per turn, about 7,200 tokens, $0.083 for the 10 turns
+(local qwen2.5:3b on the first 8: 6/8, 69 s per turn). Two of them measure the use of the Twin: with the entry date
+and the nationality known the reply gives the deadline code computed (9 December 2026); with only an entry date
+waiting for the check it asks for the nationality.
 
 **Reading documents** (`docs/eval_documents.md`, 13 files: text, scans, photos, multi-document PDFs, public
 specimens):

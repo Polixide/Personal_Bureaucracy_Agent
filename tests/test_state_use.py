@@ -102,3 +102,13 @@ def test_gate1_reads_dates_written_in_words():
     assert dates_in("Your visa-free stay ends on 9 December 2026.") == [date(2026, 12, 9)]
     assert sorted(dates_in("Apply before December 9, 2026 or Sept 1st, 2026")) == [date(2026, 9, 1), date(2026, 12, 9)]
     assert dates_in("in May 2026") == [] and dates_in("31 February 2026") == []
+
+
+@pytest.mark.parametrize("procedure_id", ["ikamet_first", "ikamet_extension"])
+def test_the_latest_permit_end_the_passport_allows_is_computed(procedure_id):
+    """Passport valid 60 days beyond the permit (R006, EXT004): code gives the latest end date it allows."""
+    pack = load_pack(procedure_id)
+    with TwinStore(":memory:") as store:
+        service.record_app_value(store, pack, "u", "passport_expiry_date", "2027-07-15")
+        ctx = ToolContext(store=store, packs={pack.id: pack}, user_id="u", today=TODAY, procedure_id=pack.id)
+        assert ctx.view().values["latest_permit_end_for_passport"] == date(2027, 5, 16)
