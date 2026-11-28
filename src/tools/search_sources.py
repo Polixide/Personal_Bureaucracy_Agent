@@ -11,6 +11,7 @@ NOTE = "Sources explain and cite. They never decide a rule result: use evaluate_
 class SearchSourcesInput(BaseModel):
     query: str = Field(min_length=3, max_length=300, description="What you want to find in the official sources")
     k: int = Field(default=3, ge=1, le=5, description="How many passages")
+    contains: str = Field(default="", max_length=60, description="Exact word each passage must hold (a country...)")
 
 
 class SearchSourcesOutput(BaseModel):
@@ -23,7 +24,7 @@ def run(args: SearchSourcesInput, ctx: ToolContext) -> SearchSourcesOutput:
     if ctx.backend is None:
         raise ToolError("No embedding model available")
     try:
-        hits = search(ctx.store, pack, ctx.backend, args.query, args.k)
+        hits = search(ctx.store, pack, ctx.backend, args.query, args.k, args.contains)
     except LLMError as error:
         raise ToolError(f"Source search unavailable: {error}") from error
     return SearchSourcesOutput(hits=hits)
@@ -31,6 +32,6 @@ def run(args: SearchSourcesInput, ctx: ToolContext) -> SearchSourcesOutput:
 
 SPEC = ToolSpec(
     name="search_sources",
-    description="Search the procedure's official source texts and return passages with their source_id, to cite "
-                "or explain a requirement.",
+    description="Search the official texts: passages with source_id, to cite. contains: a name the passage "
+                "must mention ('Italy').",
     input_model=SearchSourcesInput, output_model=SearchSourcesOutput, fn=run, kind="read")

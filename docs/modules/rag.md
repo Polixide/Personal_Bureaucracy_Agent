@@ -45,6 +45,15 @@ A draft in `rule_drafts.json` (model output checked by code):
   but needs less VRAM while running (689 MB against 1.2 GB). Models that expect a query instruction get it
   (`EMBED_QUERY_INSTRUCTIONS`); passages never do. Vectors are cached per model in the Twin's `rag_vectors` table.
 
+## Exact names: `contains` (2026-11-28)
+Embeddings rank an exact name badly inside a list: in the Ministry of Foreign Affairs visa page
+(`GOV_MFA_VISA_INFO`, a list of countries) the passage with "Italy" was not in the top 3 for "Do Italian citizens
+need a visa?". `search(..., contains="Italy")` and the tool argument `search_sources(contains=...)` keep only the
+passages that hold the word (case and accents ignored, `holding`) and rank those by meaning. The agent chooses the
+word; the prompt gives the example `{"query": "visa exemption duration", "contains": "Italy"}`. The page itself
+could be read only after a fix in `ingest.py`: ASP.NET sites wrap the whole page in one `<form>`, which the reader
+dropped as a form; a `<form>` right inside `<body>` is now kept (inner forms are still skipped).
+
 ## Where RAG is useful, and where it is not (decided 2026-11-20)
 - **Not for deciding.** Rules stay in `rules.json`, written and checked by people, evaluated by code. Retrieval misses
   the right passage about 1 time in 4 (hit@3 0.76), so it can never be the place a requirement comes from.

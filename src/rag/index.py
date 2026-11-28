@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from config import (CORPUS_DIR, CORPUS_TOP_K, EMBED_MODEL, EMBED_QUERY_INSTRUCTIONS, RAG_CHUNK_CHARS,
                     RAG_EMBED_BATCH, RAG_TOP_K)
+from src.document_processing.evidence import normalized
 from src.llm import Backend
 from src.models import Pack
 from src.twin.store import TwinStore
@@ -151,10 +152,17 @@ def rank(store: TwinStore, scope: str, backend: Backend, chunks: list[Chunk], qu
     return [(chunks[i], round(float(scores[i]), 4)) for i in order]
 
 
-def search(store: TwinStore, pack: Pack, backend: Backend, query: str, k: int = RAG_TOP_K) -> list[Hit]:
-    """The k passages of the pack's sources most similar to the query."""
+def holding(chunks: list[Chunk], word: str) -> list[Chunk]:
+    """The chunks that contain `word` (case and accents ignored): exact names embeddings rank badly ("Italy")."""
+    wanted = normalized(word).strip()
+    return [chunk for chunk in chunks if wanted in normalized(chunk.text)] if wanted else chunks
+
+
+def search(store: TwinStore, pack: Pack, backend: Backend, query: str, k: int = RAG_TOP_K,
+           contains: str = "") -> list[Hit]:
+    """The k passages of the pack's sources most similar to the query (only those holding `contains`, if given)."""
     hits = []
-    for chunk, score in rank(store, pack.id, backend, pack_chunks(pack), query, k):
+    for chunk, score in rank(store, pack.id, backend, holding(pack_chunks(pack), contains), query, k):
         source = pack.source(chunk.source_id)
         hits.append(Hit(source_id=chunk.source_id, title=source.title if source else chunk.source_id,
                         chunk_id=chunk.chunk_id, text=passage_text(chunk.text), score=score, url=source.url if source else ""))

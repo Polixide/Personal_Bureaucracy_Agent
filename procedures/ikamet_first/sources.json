@@ -80,5 +80,15 @@
     "authority": "crosscheck_only",
     "organization": "Bilkent University Office of Exchange Programs",
     "content_sha256": "335dcdb307e1f3fa172c66f30be58d53eb4a15ba84ed8a3f1c83d42ce932de04"
+  },
+  {
+    "source_id": "GOV_MFA_VISA_INFO",
+    "title": "Visa information for foreigners (visa exemptions by country)",
+    "url": "https://www.mfa.gov.tr/visa-information-for-foreigners.en.mfa",
+    "retrieved_at": "2026-11-28",
+    "authority": "government_primary",
+    "organization": "Republic of Türkiye Ministry of Foreign Affairs",
+    "notes": "Which nationalities need a visa and how long visa-free stays last.",
+    "content_sha256": "701370c481dcdc5ee81498152570a0004cd93ff3855600b922efdad828eca763"
   }
 ]

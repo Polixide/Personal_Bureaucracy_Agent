@@ -68,7 +68,11 @@ class _PageText(HTMLParser):
         container = None
         if tag in ("main", "article") or (words & CONTENT_WORDS and not unwanted):
             container, self.next_id = self.next_id, self.next_id + 1
-        self.stack.append((tag, container, tag in SKIP_TAGS or unwanted))
+        self.stack.append((tag, container, (tag in SKIP_TAGS and not self._page_form(tag)) or unwanted))
+
+    def _page_form(self, tag: str) -> bool:
+        """A <form> right inside <body> wraps the whole page (ASP.NET sites such as mfa.gov.tr): keep its text."""
+        return tag == "form" and bool(self.stack) and self.stack[-1][0] == "body"
 
     def handle_endtag(self, tag: str) -> None:
         """Close a block and the matching open tag (unclosed inner tags are dropped too)."""

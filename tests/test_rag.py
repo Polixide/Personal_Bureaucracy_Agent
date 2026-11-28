@@ -94,3 +94,27 @@ def test_a_passage_is_never_cut_inside_a_word_or_a_link():
     text = "word " * 119 + "https://dijital.gib.gov.tr/foreigners/kimlikNoBasvuru and the rest"
     passage = passage_text(text)
     assert passage.startswith(text[:600]) and passage.endswith("kimlikNoBasvuru")
+
+
+def test_contains_keeps_only_passages_that_mention_the_name(store):
+    """Embeddings rank an exact name badly in a list of countries; the agent can ask for it (contains='Italy')."""
+    real = PACKS["ikamet_first"]
+    ctx = ToolContext(store=store, packs=PACKS, user_id="u", today=date(2026, 11, 28), procedure_id=real.id,
+                      backend=ScriptedBackend())
+    output = run_tool(build_registry(), "search_sources",
+                      {"query": "visa exemption duration", "contains": "Italy"}, ctx, "worker").output
+    assert output["hits"] and all("italy" in hit["text"].lower() for hit in output["hits"])
+    assert output["hits"][0]["source_id"] == "GOV_MFA_VISA_INFO"
+    assert run_tool(build_registry(), "search_sources", {"query": "visa", "contains": "Atlantis"}, ctx,
+                    "worker").output["hits"] == []
+
+
+def test_the_mfa_visa_page_was_read_through_its_page_wide_form():
+    """mfa.gov.tr wraps the whole page in one <form> (ASP.NET); the reader used to drop it all."""
+    from src.rag.ingest import html_to_text
+    html = ("<html><body><form id='form1'><div><p><strong>Italy</strong>: Ordinary passport holders are exempt from "
+            "visa for their travels up to 90 days.</p><form><input name='q'><p>Search this site</p></form>"
+            "</div></form></body></html>")
+    text = html_to_text(html)
+    assert "Italy: Ordinary passport holders are exempt from visa" in text.replace(" :", ":")
+    assert "Search this site" not in text                      # an inner form is still skipped

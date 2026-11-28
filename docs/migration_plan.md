@@ -760,3 +760,15 @@ a visa (general knowledge), so the useful half of the answer was blocked.
 
 New tests in `tests/test_chat.py` (a marked general answer passes; a computed personal date is still refused) and
 `tests/test_app.py`. No expected value changed.
+
+### 10.9 Visa exemptions as an official source; exact-name search
+User request (2026-11-28): add the Ministry page as a source, so "Italians stay 90 days without a visa" is cited, not
+general knowledge.
+| Module | Decision | Why |
+|---|---|---|
+| `procedures/ikamet_first/sources.json`, `sources_text/GOV_MFA_VISA_INFO.txt` | **new source** (government_primary, Ministry of Foreign Affairs, retrieved 2026-11-28, `python -m src.rag add`) | Visa exemptions by nationality; R004 ("apply before the visa or visa-exemption period expires") needs them to be useful. No rule changed. |
+| `src/rag/ingest.py` | **adapt**: a `<form>` right inside `<body>` is not skipped | mfa.gov.tr (ASP.NET) wraps the page in one form: "no readable text found". |
+| `src/rag/index.py`, `src/tools/search_sources.py`, `src/agent/chat.py` | **adapt**: `contains` (an exact word the passages must hold), offered to the agent with an example | Measured with bge-m3: for "If I am Italian, by when do I have to apply?" the residence passages score 0.66 and the Italy passage 0.52-0.56 (smaller chunks did not help); with `contains="Italy"` the Italy passage is the hit. |
+
+New tests in `tests/test_rag.py`; the tool list stays under 4,000 characters (`tests/test_tools.py`). No expected
+value changed.
