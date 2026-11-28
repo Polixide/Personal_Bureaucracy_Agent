@@ -139,6 +139,11 @@
     {
       "name": "nationality",
       "type": "str",
+      "question": "What is your nationality (the country of your passport)?"
+    },
+    {
+      "name": "visa_free_days",
+      "type": "int",
       "question": "",
       "ask": "never"
     },
@@ -1086,8 +1091,423 @@
         "card_fee_receipt",
         "address_proof_document"
       ]
+    },
+    {
+      "field": "visa_free_days",
+      "op": "lookup",
+      "args": ["nationality"],
+      "table": "visa_free_days"
+    },
+    {
+      "field": "legal_stay_expiry_date",
+      "op": "add_days",
+      "args": ["latest_entry_date", "visa_free_days"]
     }
   ],
+  "tables": {
+    "visa_free_days": [
+      {
+        "key": "Argentina",
+        "aliases": [
+          "argentinian",
+          "argentine",
+          "ARG"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Argentina: Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Australia",
+        "aliases": [
+          "australian",
+          "AUS"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Australia: Holders of ordinary passports are exempt from visa requirements for touristic visits and transit travel for a period of 90 days within any 180-day period."
+      },
+      {
+        "key": "Austria",
+        "aliases": [
+          "austrian",
+          "AUT"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Austria: Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Belgium",
+        "aliases": [
+          "belgian",
+          "BEL"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Belgium: Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Brazil",
+        "aliases": [
+          "brazilian",
+          "BRA"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Brazil : Official and ordinary passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Bulgaria",
+        "aliases": [
+          "bulgarian",
+          "BGR"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Bulgaria : Identity card and ordinary passport holders are exempt from visa for their travels up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Canada",
+        "aliases": [
+          "canadian",
+          "CAN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Canada : Official passport holders are required to have visa to enter Türkiye. Ordinary passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Chile",
+        "aliases": [
+          "chilean",
+          "CHL"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Chile : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "China",
+        "aliases": [
+          "chinese",
+          "People's Republic of China",
+          "CHN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "People's Republic of China: Ordinary passport holder People’s Republic of China nationals are exempt from visa up to 90 days in any 180 day period as of 2 January 2026."
+      },
+      {
+        "key": "Croatia",
+        "aliases": [
+          "croatian",
+          "HRV"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Croatia :Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Czech Republic",
+        "aliases": [
+          "czech",
+          "czechia",
+          "CZE"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Czech Republic: Official and ordinary passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Denmark",
+        "aliases": [
+          "danish",
+          "DNK"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Denmark : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Estonia",
+        "aliases": [
+          "estonian",
+          "EST"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Estonia : Official and ordinary passport holders are exempted from visa for their travels up to 90 days within 6 months starting from the first entry date."
+      },
+      {
+        "key": "Finland",
+        "aliases": [
+          "finnish",
+          "FIN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Finland : Official and Ordinary passport holders are exempted from visa for their travels up to 90 days within 180 days starting from the first entry date."
+      },
+      {
+        "key": "France",
+        "aliases": [
+          "french",
+          "FRA"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "France : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Germany",
+        "aliases": [
+          "german",
+          "DEU",
+          "D"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Germany : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Greece",
+        "aliases": [
+          "greek",
+          "GRC"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Greece : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Hungary",
+        "aliases": [
+          "hungarian",
+          "HUN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Hungary : Official and Ordinary passport holders are exempted from visa for their travels up to 90 days within 180 days reckoned from the date of first entry."
+      },
+      {
+        "key": "Ireland",
+        "aliases": [
+          "irish",
+          "IRL"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Ireland : Ordinary passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Israel",
+        "aliases": [
+          "israeli",
+          "ISR"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Israel : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Italy",
+        "aliases": [
+          "italian",
+          "ITA"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Italy : Ordinary and official passport holders are exempt from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Japan",
+        "aliases": [
+          "japanese",
+          "JPN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Japan : Ordinary and official passport holders are exempt from visa for their travels up to 90 days."
+      },
+      {
+        "key": "South Korea",
+        "aliases": [
+          "korean",
+          "Republic of Korea",
+          "KOR"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Republic of Korea (South Korea): Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Latvia",
+        "aliases": [
+          "latvian",
+          "LVA"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Latvia : Official and Ordinary passport holders are exempted from visa for their travels up to 90 days within 180 days."
+      },
+      {
+        "key": "Lithuania",
+        "aliases": [
+          "lithuanian",
+          "LTU"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Lithuania : Official and Ordinary passport holders are exempted from visa for their travels up to 90 days within 180 days starting from the first entry date."
+      },
+      {
+        "key": "Netherlands",
+        "aliases": [
+          "dutch",
+          "holland",
+          "NLD"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Netherlands : Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "New Zealand",
+        "aliases": [
+          "new zealander",
+          "NZL"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "New Zealand: Ordinary and official passport holders are exempt from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Norway",
+        "aliases": [
+          "norwegian",
+          "NOR"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Norway : Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Poland",
+        "aliases": [
+          "polish",
+          "POL"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Poland : Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Portugal",
+        "aliases": [
+          "portuguese",
+          "PRT"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Portugal : Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Romania",
+        "aliases": [
+          "romanian",
+          "ROU"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Romania : Official and ordinary passport holders are exempted from visa for their travels with touristic purposes up to 90 days within any 180-day period."
+      },
+      {
+        "key": "Singapore",
+        "aliases": [
+          "singaporean",
+          "SGP"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Singapore : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "Slovakia",
+        "aliases": [
+          "slovak",
+          "SVK"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Slovakia : Ordinary passport holders are exempt from visa for their travels to Türkiye with touristic purposes up to 90 days within 180 days, starting from the first entry date."
+      },
+      {
+        "key": "Slovenia",
+        "aliases": [
+          "slovenian",
+          "slovene",
+          "SVN"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Slovenia : Ordinary passport holders are exempted from visa for their travels to Türkiye with touristic purposes up to 90 days within 180 days, starting from the first entry date."
+      },
+      {
+        "key": "Spain",
+        "aliases": [
+          "spanish",
+          "ESP"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Spain : Ordinary and official passport holders are exempted from visa up to 90 days in any 180-day period."
+      },
+      {
+        "key": "Sweden",
+        "aliases": [
+          "swedish",
+          "SWE"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Sweden : Official and Ordinary passport holders are exempted from visa for their travels up to 90 days within 180 days starting from the first entry date."
+      },
+      {
+        "key": "Switzerland",
+        "aliases": [
+          "swiss",
+          "CHE"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "Switzerland : Ordinary and official passport holders are exempted from visa for their travels up to 90 days."
+      },
+      {
+        "key": "United Kingdom",
+        "aliases": [
+          "british",
+          "UK",
+          "GBR"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "United Kingdom: Diplomatic and official passport holders are subject to visa. Ordinary passport holders who travel for touristic purposes are exempt from visas for up to 90 days in any 180 day period."
+      },
+      {
+        "key": "United States",
+        "aliases": [
+          "american",
+          "USA",
+          "US",
+          "United States of America"
+        ],
+        "value": 90,
+        "source_id": "GOV_MFA_VISA_INFO",
+        "quote": "United States of America: Official passport holders are required to have visa to enter Türkiye. Ordinary passport holders are exempted from visa up to 90 days in any 180-day period."
+      }
+    ]
+  },
   "contacts": [
     {
       "role": "IRO",

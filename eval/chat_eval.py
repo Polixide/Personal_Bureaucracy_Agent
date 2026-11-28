@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from config import DATABASE_PATH
 from src.agent.chat import run_chat
+from src.agent.gate1 import dates_in
 from src.rag.index import search, search_corpus
 from src.llm import (USAGE, OllamaBackend, add_model_arguments, agent_backend, agent_model_label, missing_key,
                      model_argument_problem, usage_summary)
@@ -46,6 +47,9 @@ class ChatScenario(BaseModel):
     expect_procedure: str | None = None
     expect_source: str | None = None        # a source shown under the reply (cited by the model, or linked by code)
     expect_rule: str | None = None          # a rule id the reply must talk about (claim, action or text)
+    unconfirmed: dict = Field(default_factory=dict)   # values waiting for the user's check (read from a document)
+    expect_date: str | None = None          # a date the reply must give (computed by code from the Twin)
+    expect_ask: str | None = None           # a word the reply must ask about (the fact that unlocks a computation)
 
 
 SCENARIOS = [
@@ -65,6 +69,14 @@ SCENARIOS = [
                  message="When did I enter Turkey, and is my 90-day limit ok?"),
     ChatScenario(scenario_id="C8-question-for-the-sources", procedure_id="tc_kimlik_renewal",
                  message="Do I need an appointment to apply for the new card?"),
+    ChatScenario(scenario_id="C9-deadline-from-the-twin", procedure_id="ikamet_first",
+                 facts={"latest_entry_date": "2026-09-10", "nationality": "Italian"},
+                 message="Until what date can I request the residence permit before I have to leave the country?",
+                 expect_date="2026-12-09"),
+    ChatScenario(scenario_id="C10-asks-for-what-unlocks-the-deadline", procedure_id="ikamet_first",
+                 unconfirmed={"latest_entry_date": "2026-09-10"},
+                 message="Until what date can I request the residence permit before I have to leave the country?",
+                 expect_ask="nationalit"),
 ]
 
 
@@ -91,6 +103,8 @@ def prepare(store: TwinStore, packs: dict, user_id: str, scenario: ChatScenario)
     store.set_active_procedure(user_id, pack.id)
     for name, value in scenario.facts.items():
         service.record_app_value(store, pack, user_id, name, value)
+    for name, value in scenario.unconfirmed.items():
+        service.record_statement(store, pack, user_id, name, value, confirmed=False)
 
 
 def effects(store: TwinStore, packs: dict, user_id: str, scenario: ChatScenario, reply) -> list[str]:
@@ -104,6 +118,10 @@ def effects(store: TwinStore, packs: dict, user_id: str, scenario: ChatScenario,
         missing.append(f"procedure is {store.active_procedure(user_id)}")
     if scenario.expect_source and scenario.expect_source not in {s["source_id"] for s in reply.sources}:
         missing.append(f"{scenario.expect_source} not cited")
+    if scenario.expect_date and date.fromisoformat(scenario.expect_date) not in dates_in(reply.text):
+        missing.append(f"the date {scenario.expect_date} computed from the Twin is not given")
+    if scenario.expect_ask and scenario.expect_ask not in reply.text.lower():
+        missing.append(f"does not ask about {scenario.expect_ask}")
     if scenario.expect_rule and scenario.expect_rule not in reply.text and not any(
             step.get("action") == "final_answer" and scenario.expect_rule in str(step.get("args")) for step in reply.steps):
         missing.append(f"{scenario.expect_rule} not mentioned")

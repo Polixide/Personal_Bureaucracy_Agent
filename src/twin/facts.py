@@ -12,7 +12,7 @@ Rules (the provenance guarantees of milestone 1, now generic):
 import hashlib
 import json
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -103,7 +103,36 @@ def _derive(pack: Pack, rule: DerivedField, values: dict[str, FactValue], docume
         return None
     if rule.op in ("missing_documents", "documents_complete"):
         return _document_count(rule, documents)
+    if rule.op == "add_days":
+        start, days = (values.get(name) for name in rule.args)
+        return add_days(start, days)
+    if rule.op == "lookup":
+        return table_value(pack, rule.table, values.get(rule.args[0]))
     raise ValueError(f"Unknown derivation {rule.op!r}")
+
+
+def add_days(start: Any, days: Any) -> date | None:
+    """start + days, when start is a date and days a whole number (never a bool)."""
+    if not isinstance(start, date) or not isinstance(days, int) or isinstance(days, bool):
+        return None
+    return start + timedelta(days=days)
+
+
+def fold_key(text: Any) -> str:
+    """'Italy ', 'ITALY', 'Itàly' -> 'italy': letters and digits only, lower case, no accents."""
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode("ascii")
+    return "".join(character for character in plain.lower() if character.isalnum())
+
+
+def table_value(pack: Pack, table: str, key: Any) -> FactValue | None:
+    """The value of the table row whose key or alias equals `key` (folded); None when nothing matches."""
+    if key is None or not fold_key(key):
+        return None
+    wanted = fold_key(key)
+    for entry in pack.procedure.tables.get(table, []):
+        if wanted in {fold_key(name) for name in [entry.key, *entry.aliases]}:
+            return entry.value
+    return None
 
 
 def _document_count(rule: DerivedField, documents: list[TwinDocument]) -> FactValue | None:
@@ -141,6 +170,30 @@ def build_view(pack: Pack, facts: list[Fact], documents: list[TwinDocument], tod
             view.values[rule.field] = value
             view.derived[rule.field] = value
     return view
+
+
+def provisional_values(pack: Pack, view: FactView, documents: list[TwinDocument]) -> dict[str, FactValue]:
+    """What code would compute if the values waiting for the user's check were right (never used by the rules).
+
+    An entry date read from a stamp photo waits for confirmation; until then the deadline it gives is shown as
+    "if this date is right" instead of being unknown.
+    """
+    merged: dict[str, FactValue] = dict(view.values)
+    for fact in view.unconfirmed:
+        if fact.field not in merged and fact.value is not None:
+            merged[fact.field] = fact.value
+    if len(merged) == len(view.values):
+        return {}
+    today = view.values.get("current_date") if isinstance(view.values.get("current_date"), date) else date.today()
+    provisional: dict[str, FactValue] = {}
+    for rule in pack.procedure.derived:
+        if rule.field in view.values or rule.op == "today":
+            continue
+        value = _derive(pack, rule, merged, documents, [], today)
+        if value is not None:
+            merged[rule.field] = value
+            provisional[rule.field] = value
+    return provisional
 
 
 def facts_hash(values: FactMap) -> str:

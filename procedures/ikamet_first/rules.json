@@ -100,12 +100,13 @@
     "depends_on": [],
     "source_ids": [
       "SAB_EXCHANGE_OVERVIEW",
-      "METU_RESIDENCE_2026"
+      "METU_RESIDENCE_2026",
+      "GOV_MFA_VISA_INFO"
     ],
     "version": "1.0",
     "status": "verified",
     "volatility": "medium",
-    "notes": "",
+    "notes": "legal_stay_expiry_date: stated by the user (a visa holder), or computed by code as the latest entry date plus the visa-free days of the user's nationality (procedure.json tables.visa_free_days, quoted from GOV_MFA_VISA_INFO). The visa-free period counts 90 days within 180: the computed date assumes no other stay in Türkiye in the 180 days before the entry.",
     "legacy_condition": "application_date <= legal_stay_expiry_date"
   },
   {

@@ -53,6 +53,21 @@ A part of `procedure.json`:
   request with the first ID card. `python -m eval.routing_eval` (38 goals): dev 16/26 → 26/26, held-out
   3/12 → 9/12 with 0 wrong or out-of-scope selections (the 3 left are ties, where the agent asks).
 
+## Computed deadlines and tables (2026-11-28)
+Two derivations let a pack compute a deadline instead of asking for it:
+- `add_days(date_field, days_field)`: a date plus a number of days;
+- `lookup(key_field)` with `table`: the value of a row of `procedure.json` `tables` whose key or alias equals the
+  field's value (case, accents and punctuation ignored).
+
+Each table row cites its source: `{key, aliases, value, source_id, quote}`, and `python -m src.pack validate`
+checks that the quote is in the source's saved text and that the value is in the quote (`_check_tables`). An
+explicit value (a document, an answer) still wins over a derivation. Example in `ikamet_first`:
+`visa_free_days = lookup(nationality)` (39 nationalities quoted from GOV_MFA_VISA_INFO, aliases include the
+passport MRZ code, e.g. ITA, D) and `legal_stay_expiry_date = add_days(latest_entry_date, visa_free_days)`. When a
+deadline is missing, `askable_fields` follows the chain down to what the user can give (here the nationality), then
+offers the date itself (a visa holder states the visa's end); `document_types_for` suggests the documents that give
+the inputs (entry stamp, passport).
+
 ## Rule volatility and updates
 Each rule has a `volatility` (from the milestone-1 change-monitoring policy). Re-check its sources: `very_high`
 before an active submission, `high` weekly, `medium` monthly, `low` each semester or when a source changes. A

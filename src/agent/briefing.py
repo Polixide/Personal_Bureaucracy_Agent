@@ -17,12 +17,13 @@ The assistant (src/agent/chat.py) explains this plan in plain words and answers 
 the model, `briefing_markdown` is the answer, so the user always has the plan.
 """
 import re
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from src.models import Pack, RuleResult, Section
-from src.twin.facts import FactView
+from src.twin.facts import FactView, provisional_values
 from src.twin.models import ProposedAction, TwinDocument
 
 OPEN_PROPOSALS = ("proposed", "blocked")
@@ -101,18 +102,37 @@ def missing_fields(results: list[RuleResult]) -> list[str]:
     return fields
 
 
+STATABLE_OPS = ("add_days",)    # a computed date the user may also state (a visa holder states the end of the visa)
+
+
+def derived_inputs(pack: Pack, field: str, seen: set[str] | None = None) -> list[str]:
+    """The fields a derived field is computed from, followed down chains (legal stay end <- entry date and
+    visa-free days <- nationality); [field] for a field that is not derived."""
+    derived = {spec.field: spec for spec in pack.procedure.derived}
+    seen = set() if seen is None else seen
+    if field not in derived or field in seen:
+        return [field]
+    seen.add(field)
+    inputs: list[str] = []
+    for name in derived[field].args:
+        inputs += [leaf for leaf in derived_inputs(pack, name, seen) if leaf not in inputs]
+    return inputs
+
+
 def askable_fields(pack: Pack, missing: list[str], when: str = "now") -> list[str]:
-    """Fields the user can answer now (or `when`="later"). A derived field is replaced by the fields it comes from.
+    """Fields the user can answer now (or `when`="later"). A derived field is replaced by the fields it comes from;
+    a computed date (STATABLE_OPS) with its own question may also be answered directly, after its inputs.
 
     Fields the pack marks ask="never" (computed, read from documents only, published by an office) are left out.
     """
     derived = {spec.field: spec for spec in pack.procedure.derived}
     asked: list[str] = []
     for field in missing:
-        inputs = derived[field].args if field in derived else [field]
-        for name in inputs:
+        statable = field in derived and derived[field].op in STATABLE_OPS
+        for name in derived_inputs(pack, field) + ([field] if statable else []):
             spec = pack.field(name)
-            if name not in asked and name not in derived and spec is not None and spec.ask == when:
+            direct = name not in derived or (name == field and statable and bool(spec and spec.question))
+            if name not in asked and direct and spec is not None and spec.ask == when:
                 asked.append(name)
     return asked
 
@@ -133,9 +153,10 @@ def document_types_for(pack: Pack, missing: list[str]) -> list[str]:
     wanted, doc_types = set(missing), set()
     for field in missing:
         if field in derived:
-            wanted.update(derived[field].args)
-            if derived[field].doc_type:
-                doc_types.add(derived[field].doc_type)
+            wanted.update(derived_inputs(pack, field))
+            for name in [field, *derived_inputs(pack, field)]:
+                if name in derived and derived[name].doc_type:
+                    doc_types.add(derived[name].doc_type)
     return [document.doc_type for document in pack.procedure.documents
             if document.doc_type in doc_types or {extract.field for extract in document.extracts} & wanted]
 
@@ -258,6 +279,9 @@ class Briefing(BaseModel):
     steps: list[Step]
     rule_status: dict[str, str] = Field(default_factory=dict)   # every user rule id -> pass / fail / unknown
     later: list[Question] = Field(default_factory=list)   # questions about steps after the application
+    known: dict[str, str] = Field(default_factory=dict)      # the Twin's values: confirmed facts and computed ones
+    computed: list[str] = Field(default_factory=list)        # which of `known` code computed (deadlines, counts)
+    provisional: dict[str, str] = Field(default_factory=dict)   # computed from values still waiting for the check
 
     def refs(self) -> set[str]:
         """Ids an answer about this briefing may point to."""
@@ -342,9 +366,30 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
         documents_total=sum(not row.optional for row in rows),
         documents=rows, sections=sections, problems=problems, advice=advice, questions=questions, to_check=to_check,
         conflicts=conflicts, pending=pending, steps=[], rule_status={r.rule_id: r.status for r in mine},
-        later=open_questions(pack, results, waiting, documents, "later"))
+        later=open_questions(pack, results, waiting, documents, "later"),
+        known=known_values(pack, view),
+        computed=[name for name in view.derived if name in view.values and name not in HIDDEN_VALUES],
+        provisional={name: shown_text(value) for name, value in provisional_values(pack, view, documents).items()
+                     if name not in HIDDEN_VALUES})
     briefing.steps = plan_steps(pack, briefing, wanted_fields(pack, today))
     return briefing
+
+
+def known_values(pack: Pack, view: FactView) -> dict[str, str]:
+    """The Twin's values in the pack's field order: what the agent knows about the user (dates as YYYY-MM-DD).
+
+    Without them the model saw only which rules pass and which questions are open, never the user's own data: it
+    asked for a deadline the entry stamp and the nationality already gave (seen live, 2026-11-28).
+    """
+    order = [spec.name for spec in pack.procedure.fields]
+    names = sorted(view.values, key=lambda name: order.index(name) if name in order else len(order))
+    shown = [name for name in names if name not in HIDDEN_VALUES][:MODEL_KNOWN]
+    return {name: shown_text(view.values[name]) for name in shown}
+
+
+def shown_text(value) -> str:
+    """A value as the model reads it: dates as YYYY-MM-DD."""
+    return value.isoformat() if isinstance(value, date) else str(value)
 
 
 # -------------------------------------------------------------- plan --
@@ -426,6 +471,8 @@ def briefing_markdown(briefing: Briefing, limit: int = 8) -> str:
 
 
 MODEL_STEPS = 10        # plan steps the model sees (the rest are in the app's tabs)
+MODEL_KNOWN = 40        # Twin values the model sees
+HIDDEN_VALUES = {"current_date"}   # TODAY is given apart
 MODEL_QUESTIONS = 10
 MODEL_QUOTE_CHARS = 160
 MODEL_LATER = 6         # questions about later steps the model sees
@@ -447,6 +494,9 @@ def state_for_model(briefing: Briefing) -> dict:
                       "status": f"{s.passed} met, {s.failed} not met, {s.unknown} waiting for information"}
                      for s in briefing.sections],
         "rule_status": briefing.rule_status,
+        "known_facts": briefing.known,
+        "computed_by_code": briefing.computed,
+        "computed_if_checked_values_are_right": briefing.provisional,
         "not_met": [{"rule_id": p.rule_id, "requirement": p.description, "severity": p.severity,
                      "sources": p.source_ids, "quote": p.quote[:MODEL_QUOTE_CHARS]} for p in briefing.problems + briefing.advice],
         "questions": [{"field": q.field, "question": q.question} | ({"choices": q.choices} if q.choices else {})

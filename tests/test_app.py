@@ -112,7 +112,8 @@ def test_documents_that_would_answer_missing_fields_are_suggested():
 
 def test_field_question_falls_back_to_a_short_question():
     assert app.field_question(IKAMET, "is_in_turkiye") == "Are you currently in Türkiye?"
-    assert app.field_question(IKAMET, "nationality") == "Nationality"
+    # nationality has its own question since 2026-11-28 (migration_plan 10.12): another field without one
+    assert app.field_question(IKAMET, "student_id") == "Student id"
     assert app.field_question(IKAMET, "entry_stamp_present") == "Entry stamp present?"
 
 

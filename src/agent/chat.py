@@ -91,6 +91,13 @@ Each turn you receive:
 - STATE: computed by code from the user's documents and answers. It says where the user is, which requirements
   are met or not, the open questions (with their field names), values waiting for the user's check, actions
   waiting for approval, and the PLAN (ordered steps, each with a ref). STATE is always right.
+  STATE.known_facts are the user's values (from confirmed documents and answers); STATE.computed_by_code names those
+  that code computed from others, for example a deadline (legal_stay_expiry_date = entry date + the visa-free days
+  of the user's nationality). USE them: answer with the user's own dates and values. If a value the question needs
+  is missing, say which fact would let code compute it and ask for it (the matching question in STATE.questions,
+  for example the nationality), or point to the value waiting for the user's check in STATE.values_to_check.
+  STATE.computed_if_checked_values_are_right holds what code computed from values still waiting for the user's
+  check: give it as "if the date I read is right, …" and ask the user to confirm that value.
 - SOURCES: passages of official texts that may answer the message. Cite them as (source: SOURCE_ID).
 - The conversation so far, and the user's MESSAGE.
 
@@ -293,6 +300,9 @@ class ChatAgent(Orchestrator):
             context.refs |= briefing.refs()
             context.values = {**context.values, **{f"to_check_{v.field}": _as_date(v.value) for v in briefing.to_check
                                                    if _as_date(v.value) is not None}}
+            context.values = {**context.values, **{f"provisional_{name}": _as_date(value)
+                                                   for name, value in briefing.provisional.items()
+                                                   if _as_date(value) is not None}}
         context.values = {**context.values,
                           **{f"passage_{i}": day for i, day in enumerate(passage_dates(self.known_passages()))}}
         return context

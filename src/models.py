@@ -116,14 +116,31 @@ class DerivedField(StrictModel):
     ops: months_between(start, end), true_if_all(fields...), document_complete(doc_type, required),
     today() (the evaluation date), missing_documents(doc_types) (how many of these documents are not read yet) and
     documents_complete(doc_types) (all of them are read). The last two stay unknown until a first document is read.
+    add_days(date_field, days_field): a date plus a number of days (a deadline: entry date + visa-free days).
+    lookup(key_field) with `table`: the value of the pack table row whose key or alias equals the field's value
+    (case, accents and punctuation ignored); unknown when no row matches.
+    An explicit value of the field (a document, an answer) always wins over the derivation.
     """
     field: str
     op: Literal["months_between", "true_if_all", "document_complete", "today", "missing_documents",
-                "documents_complete"]
+                "documents_complete", "add_days", "lookup"]
     args: list[str] = Field(default_factory=list)
     doc_type: str = ""
     required: list[str] = Field(default_factory=list)
     doc_types: list[str] = Field(default_factory=list)
+    table: str = ""
+
+
+class TableEntry(StrictModel):
+    """One row of a pack table (procedure.json `tables`): a value for a key, quoted from an official source.
+
+    Pack validation checks that the quote is in the source's saved text and that the value is in the quote.
+    """
+    key: str
+    aliases: list[str] = Field(default_factory=list)      # other spellings: adjective, passport code ("italian", "ita")
+    value: FactValue
+    source_id: str
+    quote: str
 
 
 class Contact(StrictModel):
@@ -238,6 +255,7 @@ class Procedure(StrictModel):
     fields: list[FieldSpec]
     documents: list[DocumentSpec] = Field(default_factory=list)
     derived: list[DerivedField] = Field(default_factory=list)
+    tables: dict[str, list[TableEntry]] = Field(default_factory=dict)   # data for derived "lookup" fields
     contacts: list[Contact] = Field(default_factory=list)
     forms: list[FormSpec] = Field(default_factory=list)
 

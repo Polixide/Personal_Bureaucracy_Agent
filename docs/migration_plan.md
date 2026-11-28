@@ -795,3 +795,29 @@ it now uses `MAX_STEPS` + the delegable sections of `ikamet_first` (14). New tes
 
 New tests: `tests/test_agent.py` (the claims instruction), `tests/test_documents_cloud.py` (cloud readings wait for
 confirmation, MRZ values do not). No expected value changed. Total cost of the GPT runs of 2026-11-28: about $1.
+
+### 10.12 The agent works from the Twin (user feedback 2026-11-28, all procedures)
+"Asked until when I can apply, it does not say 90 days, does not ask my nationality, and I had uploaded the entry
+stamp: it should compute it. It must be useful for every procedure, from the state." Causes found: (1) the chat's
+STATE had no values of the Twin (only rule statuses, open questions, document statuses), and the chat has no
+read_twin; (2) a deadline that code could compute was only a question; (3) the nationality was never asked.
+
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/briefing.py` | **adapt**: `Briefing.known`, `computed`, `provisional`; `state_for_model` adds `known_facts`, `computed_by_code`, `computed_if_checked_values_are_right` (every pack); `derived_inputs` follows derivation chains for questions and document suggestions; a computed date (`add_days`) may also be stated | The model answers from the user's data; generic for all packs. |
+| `src/models.py`, `src/twin/facts.py`, `src/pack.py` | **adapt**: derivations `add_days`, `lookup`; `tables` with quoted rows checked by validation; `provisional_values` | Code computes deadlines (the LLM never computes a date). |
+| `procedures/ikamet_first` | **adapt**: `nationality` asked; `visa_free_days = lookup(nationality)` (39 nationalities quoted from GOV_MFA_VISA_INFO); `legal_stay_expiry_date = add_days(latest_entry_date, visa_free_days)`; R004 cites GOV_MFA_VISA_INFO and notes the 90-in-180 assumption | The user's question; scenarios state the legal stay explicitly, so no expected verdict changes. |
+| `src/agent/chat.py` | **adapt**: prompt uses known and provisional values and asks for the fact that unlocks a missing one; Gate 1 context accepts provisional dates | |
+| `src/agent/gate1.py` | **adapt**: `dates_in` reads written dates ("9 December 2026", "Dec 9, 2026") | A date in words passed Gate 1 unchecked. |
+| `eval/chat_eval.py` | **adapt**: scenarios C9 (deadline from the Twin), C10 (asks the nationality); `expect_date`, `expect_ask`, `unconfirmed` | Measures the use of the state. |
+
+Live with GPT on the user's question: (a) entry date waiting for the check, nationality unknown: asks to confirm
+the date and for the nationality; (b) same with an Italian passport: "If your latest entry date of 10 September
+2026 is right, your calculated legal stay ends on 9 December 2026"; (c) confirmed: "Your recorded visa-free stay
+expires on 9 December 2026. You should apply before that date." ($0.02.)
+
+Test changed on purpose: `tests/test_app.py::test_field_question_falls_back_to_a_short_question` used `nationality`
+as a field without a question; it has one now, so the example is `student_id` (same assertion). New tests:
+`tests/test_state_use.py` (14). Other packs get the values in STATE at once; their own computable deadlines (e.g.
+the extension window before a permit expires) can be added as `add_days` derivations in their packs.
+

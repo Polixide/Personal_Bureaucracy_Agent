@@ -57,6 +57,12 @@ A ReAct agent built on the orchestrator's graph (`src/agent/orchestrator.py`), s
   and documents still come only from STATE or SOURCES, and no personal date is computed by the model (Gate 1's
   `UNSUPPORTED_DATE` still refuses it). The self-review does not flag marked general sentences; the app shows
   "part of this answer is general information" under such a reply (`ChatReply.general_information`).
+- **The user's values in STATE (2026-11-28).** STATE now holds `known_facts` (the Twin's confirmed and computed
+  values, in the pack's field order), `computed_by_code` (which ones code derived, e.g. the end of the legal stay)
+  and `computed_if_checked_values_are_right` (provisional values). Before, the model saw which rules pass and which
+  questions are open, never the user's own data, and it asked for a deadline the documents already gave. The
+  prompt tells it to answer with these values and, when one is missing, to ask for the fact that unlocks it. Gate 1
+  accepts provisional dates in a chat reply, and it now also reads dates written in words ("9 December 2026").
 - **Reflection** (at most `CHAT_MAX_REPAIRS` = 2 rewrites):
   1. a reply Gate 1 refuses goes back to the model with the structured errors (and past lessons);
   2. a reply Gate 1 accepts is re-read once by the model against STATE and SOURCES (**self-review**,

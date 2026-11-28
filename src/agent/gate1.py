@@ -34,6 +34,13 @@ FAILURE_WORDS = re.compile(
     re.IGNORECASE)
 ISO_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 EUROPEAN_DATE = re.compile(r"(?<!\d)(\d{2})[./](\d{2})[./](\d{4})(?!\d)")
+MONTHS = {name: number for number, names in enumerate(
+    [("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"), ("may",), ("june", "jun"),
+     ("july", "jul"), ("august", "aug"), ("september", "sep", "sept"), ("october", "oct"), ("november", "nov"),
+     ("december", "dec")], start=1) for name in names}
+MONTH_WORD = "(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?"
+DAY_MONTH_YEAR = re.compile(r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+" + MONTH_WORD + r",?\s+(\d{4})(?!\d)", re.IGNORECASE)
+MONTH_DAY_YEAR = re.compile(r"\b" + MONTH_WORD + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)", re.IGNORECASE)
 RULE_ID_LIKE = re.compile(r"\b[A-Z]{1,4}\d{3}\b")
 SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|\n+")
 
@@ -52,12 +59,20 @@ def sentences(text: str) -> list[str]:
 
 
 def dates_in(text: str) -> list[date]:
-    """ISO and DD.MM.YYYY / DD/MM/YYYY dates written in the text (impossible dates are skipped)."""
+    """ISO, DD.MM.YYYY / DD/MM/YYYY and written dates ("9 December 2026", "Dec 9, 2026") in the text.
+
+    Impossible dates are skipped. Written dates were added on 2026-11-28: before, a date in words passed Gate 1
+    unchecked.
+    """
     found = []
     for year, month, day in ISO_DATE.findall(text):
         found.append((int(year), int(month), int(day)))
     for day, month, year in EUROPEAN_DATE.findall(text):
         found.append((int(year), int(month), int(day)))
+    for day, month, year in DAY_MONTH_YEAR.findall(text):
+        found.append((int(year), MONTHS[month.lower()], int(day)))
+    for month, day, year in MONTH_DAY_YEAR.findall(text):
+        found.append((int(year), MONTHS[month.lower()], int(day)))
     output = []
     for year, month, day in found:
         try:

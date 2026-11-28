@@ -48,7 +48,9 @@ Also reported by procedure and by question language, with the questions a retrie
 **models** with hit@1, hit@3, MRR and time; it chose bge-m3.
 
 ## 3. The chat assistant — `python -m eval.chat_eval` → `docs/eval_chat.md`
-Eight typical messages; code checks what must happen, never the wording.
+Ten typical messages; code checks what must happen, never the wording. Two measure the use of the Twin: C9 (entry
+date and nationality known: the reply must give the deadline code computed) and C10 (only an entry date waiting for
+the check: the reply must ask for the nationality).
 
 | Metric | Definition |
 |---|---|

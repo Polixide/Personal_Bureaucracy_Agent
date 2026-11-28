@@ -179,6 +179,7 @@ def validate_pack(pack: Pack) -> list[Issue]:
     issues += _check_cycles(pack)
     issues += _check_procedure_refs(pack)
     issues += _check_sources_text(pack)
+    issues += _check_tables(pack)
     issues += _check_scenarios(pack)
     return issues
 
@@ -314,6 +315,8 @@ def _check_procedure_refs(pack: Pack) -> list[Issue]:
         for doc_type in derived.doc_types:
             if pack.document(doc_type) is None:
                 issues.append(Issue(code="UNKNOWN_DOCUMENT", message=f"{doc_type!r}", item=derived.field))
+        if derived.op == "lookup" and derived.table not in procedure.tables:
+            issues.append(Issue(code="UNKNOWN_TABLE", message=f"{derived.table!r}", item=derived.field))
     for index, condition in enumerate(procedure.scope_conditions):
         issues += check_condition(pack, condition, f"scope_conditions[{index}]")
     for form in procedure.forms:
@@ -339,6 +342,25 @@ def _check_sources_text(pack: Pack) -> list[Issue]:
         return []
     return [Issue(code="UNKNOWN_SOURCE_TEXT", message=f"{path.name} matches no source_id", item=path.name)
             for path in sorted(folder.glob("*.txt")) if pack.source(path.stem) is None]
+
+
+def _check_tables(pack: Pack) -> list[Issue]:
+    """Every table row cites a known source, its quote is in that source's saved text and holds the value."""
+    issues: list[Issue] = []
+    for name, entries in pack.procedure.tables.items():
+        for entry in entries:
+            item = f"tables.{name}.{entry.key}"
+            path = pack.root / "sources_text" / f"{entry.source_id}.txt"
+            if pack.source(entry.source_id) is None or not path.is_file():
+                issues.append(Issue(code="UNKNOWN_SOURCE", message=f"{entry.source_id!r}", item=item))
+                continue
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            quote = " ".join(entry.quote.split())
+            if quote not in text:
+                issues.append(Issue(code="QUOTE_NOT_IN_SOURCE", message=entry.quote[:80], item=item))
+            elif str(entry.value) not in quote:
+                issues.append(Issue(code="VALUE_NOT_IN_QUOTE", message=f"{entry.value!r}", item=item))
+    return issues
 
 
 def _check_scenarios(pack: Pack) -> list[Issue]:

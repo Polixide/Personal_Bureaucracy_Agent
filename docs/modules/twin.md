@@ -40,6 +40,12 @@ A stored fact:
 - **Separate tables, not a LangGraph checkpoint blob.** This is Neda's reason: every fact can be queried,
   tested and deleted on its own. `delete_user` cascades everywhere.
 
+## Provisional values (2026-11-28)
+`provisional_values(pack, view, documents)` computes the derived values as if the values waiting for the user's
+check were right (an entry date read from a stamp photo). They are never used by the rules; the briefing gives them
+to the model as `computed_if_checked_values_are_right`, so the assistant says "if the date I read is right, your
+visa-free period ends on …" and asks the user to confirm the date.
+
 ## How to test it
 ```
 python -m pytest -q tests/test_twin_store.py tests/test_twin_facts.py tests/test_codec.py
