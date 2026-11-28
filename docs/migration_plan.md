@@ -844,3 +844,10 @@ Test changed on purpose: `tests/test_app.py::test_the_now_box_asks_one_thing_at_
 expected "Did you enter Türkiye with your passport?" as the first yes/no question; the entry stamp answers it now, so
 the first one is "Are you currently in Türkiye?" (same assertions on the click and the stored fact). New tests in
 `tests/test_state_use.py`.
+
+### 10.14 Every value read from a document can be edited by hand (user feedback 2026-11-28)
+| Module | Decision | Why |
+|---|---|---|
+| `app.py` | **adapt**: in Documents, each document has *Edit the values of this document*: every field the pack says it gives, with its current value (the user's correction, else the reading, else empty), editable in one form; changed or filled values are saved with `service.correct_document_field` (the user's value wins, the reading is kept) | Only values waiting for confirmation could be changed; a wrong confirmed reading or a value not read could not. |
+
+New test: `tests/test_app.py::test_every_value_of_a_document_can_be_corrected_or_filled_in_by_hand`.

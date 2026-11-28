@@ -581,3 +581,26 @@ def test_a_reply_with_general_information_says_so(page_env):
     page = run_page()
     assert not page.exception
     assert any("general information, not from the official sources" in c.value for c in page.caption)
+
+
+def test_every_value_of_a_document_can_be_corrected_or_filled_in_by_hand(page_env):
+    """User feedback (2026-11-28): a wrong or missing reading could not be edited."""
+    from src.document_processing.observations import DocumentObservation, ExtractionResult, FactProposal
+    seed(page_env)
+    observation = DocumentObservation(doc_type="passport_identity_page", facts=[
+        FactProposal(field="passport_expiry_date", value=date(2027, 7, 15), from_field="expiry_date", page=1,
+                     snippet="15.07.2027")])
+    with TwinStore(page_env) as store:
+        service.register_upload(store, "demo-user", "doc_p", "passport.pdf", IKAMET.id)
+        [document] = service.store_extraction(store, IKAMET, "demo-user", "doc_p", ExtractionResult(observations=[observation]))
+    page = run_page("documents")
+    assert not page.exception
+    assert any(e.label == "Edit the values of this document" for e in page.expander)
+    key = f"edit_{document.doc_id}_"
+    page.date_input(key=key + "passport_expiry_date").set_value(date(2028, 1, 31))
+    page.text_input(key=key + "nationality").input("Italian")
+    widget(page.button, "Save my corrections").click().run()
+    assert not page.exception
+    with TwinStore(page_env) as store:
+        view = service.twin_view(store, IKAMET, "demo-user", date(2026, 11, 28))
+    assert view.values["passport_expiry_date"] == date(2028, 1, 31) and view.values["nationality"] == "Italian"

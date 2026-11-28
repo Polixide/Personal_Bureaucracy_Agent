@@ -1263,7 +1263,77 @@ def document_body(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView
             st.rerun()
     for note in observation.get("notes", [])[:2] + [friendly_issue(i) for i in observation.get("issues", [])[:2]]:
         st.caption(f":material/info: {note}")
+    edit_values_box(store, ctx, pack, view, document)
     document_tools(store, ctx, pack, document)
+
+
+def document_values(pack: Pack, view: FactView, document: TwinDocument) -> dict[str, object]:
+    """field -> the value this document gives now (the user's correction, else what was read; None = not read)."""
+    spec = pack.document(document.doc_type or "")
+    current: dict[str, object] = {extract.field: None for extract in spec.extracts} if spec else {}
+    for facts in view.sources.values():
+        for fact in facts:
+            if fact.source_ref == document.doc_id and fact.field in current:
+                current[fact.field] = fact.value
+    for fact in view.unconfirmed:
+        if fact.source_ref == document.doc_id and fact.field in current and current[fact.field] is None:
+            current[fact.field] = fact.value
+    return current
+
+
+def edit_values_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, document: TwinDocument) -> None:
+    """Every value this document gives, editable by hand: a wrong or missing reading is corrected here.
+
+    A correction is stored for this document (the user's value wins over the reading, the reading is kept).
+    """
+    current = document_values(pack, view, document)
+    if not current:
+        return
+    with st.expander("Edit the values of this document", icon=":material/edit:"):
+        with st.form(f"edit_{document.doc_id}", border=False):
+            typed = {field: value_input(pack, field, value, f"edit_{document.doc_id}_{field}")
+                     for field, value in current.items()}
+            if st.form_submit_button("Save my corrections", type="primary"):
+                save_document_corrections(store, pack, ctx.user_id, document.doc_id, current, typed)
+
+
+def value_input(pack: Pack, field: str, value, key: str):
+    """An input that shows the current value and returns the (possibly corrected) one; None when left empty."""
+    spec = pack.field(field)
+    label = readable(field).capitalize()
+    if spec is None:
+        return value
+    if spec.type == "bool":
+        options = [NOT_ANSWERED, "yes", "no"]
+        index = 0 if value is None else (1 if value is True else 2)
+        choice = st.radio(label, options, index=index, horizontal=True, key=key)
+        return None if choice == NOT_ANSWERED else choice == "yes"
+    if spec.type == "date":
+        return st.date_input(label, value=value if isinstance(value, date) else None, min_value=EARLIEST_DATE,
+                             max_value=LATEST_DATE, key=key)
+    if spec.type == "int":
+        return st.number_input(label, value=value if isinstance(value, int) else None, step=1, key=key)
+    return st.text_input(label, value="" if value is None else str(value), key=key).strip() or None
+
+
+def save_document_corrections(store: TwinStore, pack: Pack, user_id: str, doc_id: str, current: dict,
+                              typed: dict) -> None:
+    """Store a correction for each value the user changed or filled in; unchanged values are left alone."""
+    changed, errors = 0, []
+    for field, value in typed.items():
+        if value is None or value == current.get(field):
+            continue
+        raw = value.isoformat() if isinstance(value, date) else ("yes" if value is True else "no" if value is False else value)
+        try:
+            service.correct_document_field(store, pack, user_id, doc_id, field, raw)
+            changed += 1
+        except ValueError as error:
+            errors.append(f"{readable(field)}: {error}")
+    if errors:
+        flash("Not saved: " + "; ".join(errors), "error")
+    flash(f"Saved {changed} correction{'' if changed == 1 else 's'}. Your plan is updated." if changed
+          else "Nothing changed.", "success" if changed else "info")
+    st.rerun()
 
 
 def document_tools(store: TwinStore, ctx: ToolContext, pack: Pack, document: TwinDocument) -> None:
