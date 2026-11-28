@@ -1,7 +1,7 @@
 """Orchestrator: decompose (sections), delegate (workers), synthesize (final answer), verify (Gate 1).
 
 LangGraph cycle:
-    START -> decide -> act -> decide ...            (ReAct, at most MAX_STEPS decisions)
+    START -> decide -> act -> decide ...            (ReAct, at most MAX_STEPS decisions + one per section)
                         act -> verify -> END         (Gate 1 passed)
                                verify -> decide      (Gate 1 failed: errors go back, at most MAX_REPAIRS)
                                verify -> END         (still failing: answer flagged "needs human review")
@@ -184,7 +184,13 @@ class Orchestrator:
 
     # ----------------------------------------------------------- routing --
     def _out_of_steps(self, state: RunState) -> bool:
-        return state["steps"] >= MAX_STEPS + state["repairs"]
+        return state["steps"] >= self._step_budget() + state["repairs"]
+
+    def _step_budget(self) -> int:
+        """MAX_STEPS decisions plus one per section to delegate. Seen live with GPT (2026-11-28): read_twin,
+        evaluate_rules and six delegate_section calls used all 8 steps, so the final answer fell back to code."""
+        pack = self.ctx.pack()
+        return MAX_STEPS + (sum(section.delegate for section in pack.procedure.sections) if pack else 0)
 
     def route_decide(self, state: RunState) -> str:
         if state["decision"] is not None:

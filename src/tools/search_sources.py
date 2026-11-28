@@ -27,6 +27,7 @@ def run(args: SearchSourcesInput, ctx: ToolContext) -> SearchSourcesOutput:
         hits = search(ctx.store, pack, ctx.backend, args.query, args.k, args.contains)
     except LLMError as error:
         raise ToolError(f"Source search unavailable: {error}") from error
+    ctx.found_passages.extend(hits)          # the chat cites them and its self-review accepts what they say
     return SearchSourcesOutput(hits=hits)
 
 

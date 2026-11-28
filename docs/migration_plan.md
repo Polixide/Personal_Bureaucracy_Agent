@@ -772,3 +772,17 @@ general knowledge.
 
 New tests in `tests/test_rag.py`; the tool list stays under 4,000 characters (`tests/test_tools.py`). No expected
 value changed.
+
+### 10.10 First live run with GPT (gpt-6.1-terra, effort low, 2026-11-28): two fixes
+| Seen live | Fix |
+|---|---|
+| "If I am Italian, by when…": GPT searched with `contains="Italy"` and wrote "Italian passport holders are exempt from a visa for up to 90 days (source: GOV_MFA_VISA_INFO)", then the **self-review refused that sentence** (it saw only the passages given at the start of the turn, not what `search_sources` found) and the rewrite dropped it. The same happened to the procedure's scope read with `search_procedures`. | `src/agent/chat.py`: the self-review gets this turn's tool observations (`tool_results`, within 6,000 characters) and the passages found by `search_sources` (`ToolContext.found_passages`, `ChatAgent.known_passages`); found passages are also cited under the reply and their dates allowed by Gate 1. Rerun twice: the Italy sentence stays, GOV_MFA_VISA_INFO is cited. |
+| Full check: `read_twin`, `evaluate_rules` and six `delegate_section` used all `MAX_STEPS` = 8, so the answer fell back to code ("built from the rules alone"). | `src/agent/orchestrator.py`: the step budget is `MAX_STEPS` plus one per delegable section. Rerun: seven workers, then an answer written by GPT that passed Gate 1 (18 calls, $0.049). |
+
+Also checked live: the planner (agent order, reasons, "you"), the procedure chosen by the agent with a reason
+("This procedure covers first short-term residence permits for Sabancı incoming exchange students."), and a general
+question answered with the official 30–90 days (SAB_EXCHANGE_CURRENT) plus one sentence marked as general
+information (`general_information: true`). Cost of these checks: about $0.15.
+
+Test changed on purpose: `tests/test_agent.py::test_running_out_of_steps_falls_back` used 8 steps (the old budget);
+it now uses `MAX_STEPS` + the delegable sections of `ikamet_first` (14). New test in `tests/test_reflection.py`.

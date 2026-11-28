@@ -98,3 +98,18 @@ def test_a_section_id_given_as_a_ref_becomes_the_first_step_of_that_section():
     args = {"summary": "s", "next_actions": [{"title": "Fix the address", "ref": "address_declaration"}]}
     tidy = tidy_final_args(args, {"R017"}, {"R017"}, {"address_declaration": "R017"})
     assert tidy["next_actions"][0]["ref"] == "R017"
+
+
+def test_the_self_review_sees_what_the_agent_found_with_its_tools_and_the_reply_cites_it(store):
+    """Seen live with GPT (2026-11-28): the review refused "Italians are exempt from a visa for 90 days", which the
+    agent had just read with search_sources, because it saw only the passages given at the start of the turn."""
+    seed(store, {})
+    answer = ("Italian passport holders are exempt from a visa for up to 90 days (source: GOV_MFA_VISA_INFO). "
+              "Apply before that period ends.")
+    replies = [d("search_sources", {"query": "visa exemption duration", "contains": "Italy"}),
+               d("final_answer", {"summary": answer}), {"problems": []}]
+    reply, backend = chat(store, replies, message="If I am Italian, by when do I have to apply?")
+    review_call = next(call for call in backend.calls if call["component"] == "chat_self_review")
+    assert "TOOL RESULTS" in review_call["messages"][1]["content"]
+    assert "OBSERVATION from search_sources" in review_call["messages"][1]["content"]
+    assert reply.status == "answered" and "GOV_MFA_VISA_INFO" in {s["source_id"] for s in reply.sources}

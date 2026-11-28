@@ -116,10 +116,15 @@ def test_no_matching_procedure_is_said_clearly(store):
 
 
 def test_running_out_of_steps_falls_back(store):
+    """The budget is MAX_STEPS plus one step per delegable section (8 + 6 for ikamet_first) since 2026-11-28:
+    with GPT a full check used all 8 steps on delegations and never wrote its answer (migration_plan 10.10)."""
+    from config import MAX_STEPS
+    from src.pack import load_pack
+    budget = MAX_STEPS + sum(section.delegate for section in load_pack("ikamet_first").procedure.sections)
     seed(store, PASSPORT_TOO_SHORT)
-    replies = [d("read_twin", {"fields": [f"field_{i}"]}) for i in range(8)]
+    replies = [d("read_twin", {"fields": [f"field_{i}"]}) for i in range(budget)]
     result, _ = run(store, replies)
-    assert result.status == "fallback" and len(result.steps) == 8
+    assert result.status == "fallback" and len(result.steps) == budget
 
 
 def test_final_answer_with_invalid_shape_is_an_invalid_step(store):

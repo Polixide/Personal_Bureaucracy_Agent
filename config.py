@@ -29,7 +29,7 @@ LLM_TEMPERATURE = 0.0
 LLM_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
 
 # ------------------------------------------------------------ agent loop --
-MAX_STEPS = 8            # orchestrator ReAct steps
+MAX_STEPS = 8            # orchestrator ReAct steps, plus one per section it may delegate (orchestrator.py)
 WORKER_STEPS = 5         # worker ReAct steps per section
 MAX_REPAIRS = 3          # Gate 1 repair rounds before "needs human review"
 MAX_CONSECUTIVE_FAILURES = 2   # invalid decisions in a row before the deterministic fallback

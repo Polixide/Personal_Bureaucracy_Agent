@@ -42,6 +42,7 @@ class ToolContext:
     created_proposals: list[str] = field(default_factory=list)
     findings: dict[str, Any] = field(default_factory=dict)
     question: str | None = None
+    found_passages: list[Any] = field(default_factory=list)   # passages search_sources returned in this run
 
     def pack(self) -> Pack | None:
         """The active procedure's pack, if one is selected."""

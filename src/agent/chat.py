@@ -136,7 +136,8 @@ Hard rules:
 
 REVIEW_SYSTEM = """You review a reply that an assistant wrote for a user about an official procedure in Türkiye.
 You get STATE (computed by code from the user's documents and answers: always right), the SOURCES the assistant
-was given, the user's MESSAGE and the REPLY. Find the sentences of the REPLY that:
+was given or found, the TOOL RESULTS it obtained in this turn (also right), the user's MESSAGE and the REPLY.
+A sentence supported by STATE, SOURCES or TOOL RESULTS is supported. Find the sentences of the REPLY that:
 1. say something about the user (documents, values, dates, what they did or are) that STATE does not support;
 2. give a requirement another status than STATE (pass / fail / unknown), or call missing information a failure;
 3. name a fee, date, address, phone number, office, document or requirement that is in neither STATE nor SOURCES,
@@ -220,17 +221,37 @@ def checked_problems(review: Review, reply: str) -> list[Issue]:
     return issues
 
 
-def self_review(backend: Backend, state: dict, passages: list[Hit], message: str,
-                answer: FinalAnswer) -> tuple[list[Issue], int]:
-    """Ask the model to re-read its reply against STATE. Returns (checked problems, model calls)."""
+def self_review(backend: Backend, state: dict, passages: list[Hit], message: str, answer: FinalAnswer,
+                tool_results: list[str] | None = None) -> tuple[list[Issue], int]:
+    """Ask the model to re-read its reply against STATE, the sources and this turn's tool results.
+
+    Returns (checked problems, model calls). Seen live with GPT: without the tool results the review refused a
+    sentence the agent had just read with search_sources ("Italians are exempt from a visa for 90 days").
+    """
     sources = [{"source_id": h.source_id, "text": h.text} for h in passages]
-    user = (f"STATE: {to_json(state)}\nSOURCES: {to_json(sources)}\nMESSAGE: {message}\n"
-            f"REPLY: {answer.summary}\nNEXT ACTIONS: {to_json([a.title for a in answer.next_actions])}")
+    user = (f"STATE: {to_json(state)}\nSOURCES: {to_json(sources)}\nTOOL RESULTS: {to_json(tool_results or [])}\n"
+            f"MESSAGE: {message}\nREPLY: {answer.summary}\n"
+            f"NEXT ACTIONS: {to_json([a.title for a in answer.next_actions])}")
     result = ask_structured(backend, [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
                             Review, "chat_self_review")
     if not result.ok:
         return [], result.attempts
     return checked_problems(result.value, answer.summary), result.attempts
+
+
+TOOL_RESULTS_CHARS = 6000     # what the self-review sees of this turn's tool observations
+
+
+def tool_results(messages: list[dict]) -> list[str]:
+    """This turn's tool observations (already cut per tool by the loop), most recent last, within a budget."""
+    found = [m["content"] for m in messages if m["role"] == "user" and m["content"].startswith("OBSERVATION from")]
+    kept, total = [], 0
+    for text in reversed(found):
+        if total + len(text) > TOOL_RESULTS_CHARS:
+            break
+        kept.insert(0, text)
+        total += len(text)
+    return kept
 
 
 def review_message(issues: list[Issue]) -> dict:
@@ -272,8 +293,18 @@ class ChatAgent(Orchestrator):
             context.refs |= briefing.refs()
             context.values = {**context.values, **{f"to_check_{v.field}": _as_date(v.value) for v in briefing.to_check
                                                    if _as_date(v.value) is not None}}
-        context.values = {**context.values, **{f"passage_{i}": day for i, day in enumerate(passage_dates(self.passages))}}
+        context.values = {**context.values,
+                          **{f"passage_{i}": day for i, day in enumerate(passage_dates(self.known_passages()))}}
         return context
+
+    def known_passages(self) -> list[Hit]:
+        """The passages given with the message plus those the agent found with search_sources (no repeats)."""
+        seen, passages = set(), []
+        for hit in self.passages + list(self.ctx.found_passages):
+            if hit.chunk_id not in seen:
+                seen.add(hit.chunk_id)
+                passages.append(hit)
+        return passages
 
     def decide(self, state: RunState) -> dict:
         """The orchestrator's decide; the app shows that the model is working (the slow part)."""
@@ -337,11 +368,13 @@ class ChatAgent(Orchestrator):
         """
         self.say("Checking the answer against your state and the rules (Gate 1)")
         gate = self.gate()
-        answer = informational(labelled(FinalAnswer.model_validate(state["final"]), gate), self.ctx, self.passages)
+        answer = informational(labelled(FinalAnswer.model_validate(state["final"]), gate), self.ctx,
+                               self.known_passages())
         issues, by, update = chat_issues(answer, gate), "Gate 1", {}
         if not issues and self.review and not state.get("reviewed"):
             self.say("Re-reading the answer against your state (self-review)")
-            issues, calls = self_review(self.backend, self.review_state(), self.passages, self.message, answer)
+            issues, calls = self_review(self.backend, self.review_state(), self.known_passages(), self.message,
+                                        answer, tool_results(state["messages"]))
             by, update = "self-review", {"reviewed": True, "llm_calls": state["llm_calls"] + calls}
             update["reflections"] = state.get("reflections", []) + ([] if issues else [reflection(by, [])])
         if not issues:
@@ -665,7 +698,8 @@ def run_chat(message: str, store: TwinStore, packs: dict[str, Pack], user_id: st
                                  {"recursion_limit": AGENT_RECURSION_LIMIT})
     result = agent.result(state)
     log_result(store, user_id, message, result, started, current_results(ctx) if ctx.pack() else [])
-    reply = build_reply(result, ctx, passages, model_label, usage_summary(USAGE.since(mark)), perf_counter() - clock)
+    reply = build_reply(result, ctx, agent.known_passages(), model_label, usage_summary(USAGE.since(mark)),
+                        perf_counter() - clock)
     store.add_chat_message(ChatMessage(user_id=user_id, role="assistant", content=reply.text, procedure_id=ctx.procedure_id,
                                        trace_id=reply.trace_id, details=reply.model_dump(exclude={"text"})))
     return reply
