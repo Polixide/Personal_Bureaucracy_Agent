@@ -92,9 +92,11 @@ def _derive(pack: Pack, rule: DerivedField, values: dict[str, FactValue], docume
     if rule.op == "months_between":
         start, end = (values.get(name) for name in rule.args)
         return months_between(start, end) if start is not None and end is not None else None
-    if rule.op == "true_if_all":
+    if rule.op in ("true_if_all", "false_if_all"):
         args = [values.get(name) for name in rule.args]
-        return True if all(arg is not None and arg is not False for arg in args) else None
+        if all(arg is not None and arg is not False for arg in args):
+            return rule.op == "true_if_all"
+        return None
     if rule.op == "document_complete":
         for document in documents:
             if document.status == "analyzed" and document.doc_type == rule.doc_type:

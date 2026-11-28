@@ -827,3 +827,20 @@ the passport allows the permit. `src/agent/actions.py`: a date code computes onl
 question) is not offered as a calendar reminder; a computed deadline the user may also state is. `chat_eval` with GPT
 on 10 messages (C9, C10 included): 10/10 passed Gate 1 at the first try with the expected effect ($0.083).
 
+
+### 10.13 Ask only what no document gives (user feedback 2026-11-28)
+"The agent asks questions whose answers are in the documents, so the case is slow; it should ask only data it does
+not have or cannot read." In an empty `ikamet_first` case the briefing had 39 questions; 22 were values a document
+gives (program dates, nationality, passport expiry, insurance dates, requested dates, address).
+
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/briefing.py` | **adapt**: `upload_instead` for every question a not-yet-read document would answer (before: yes/no questions only); the question comes back only when that document was read and the value is still missing; `STATE.upload_first` lists those documents and what each answers; computed answers (`true_if_all`, `false_if_all`) may be stated once their documents are read | 39 → 17 questions, all about what no document gives (being in Türkiye, phone, e-mail, photo, planned application date…). Uploads come first in the plan. |
+| `src/models.py`, `src/twin/facts.py` | **adapt**: derivation `false_if_all` | "No visa needed" once the visa-free days are known. |
+| `procedures/ikamet_first` | **adapt**: `entered_with_passport = true_if_all(entry_stamp_present)` (the stamp is in the passport), `visa_required = false_if_all(visa_free_days)` | Answers implied by the documents are not asked. |
+| `src/agent/chat.py` | **adapt**: the prompt asks for the upload (STATE.upload_first) instead of a value a document gives | The chat asked the same questions. |
+
+Test changed on purpose: `tests/test_app.py::test_the_now_box_asks_one_thing_at_a_time_and_a_click_answers_it`
+expected "Did you enter Türkiye with your passport?" as the first yes/no question; the entry stamp answers it now, so
+the first one is "Are you currently in Türkiye?" (same assertions on the click and the stored fact). New tests in
+`tests/test_state_use.py`.

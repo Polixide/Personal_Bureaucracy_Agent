@@ -1113,6 +1113,16 @@
       "field": "latest_permit_end_for_passport",
       "op": "add_days",
       "args": ["passport_expiry_date", "-60"]
+    },
+    {
+      "field": "entered_with_passport",
+      "op": "true_if_all",
+      "args": ["entry_stamp_present"]
+    },
+    {
+      "field": "visa_required",
+      "op": "false_if_all",
+      "args": ["visa_free_days"]
     }
   ],
   "tables": {

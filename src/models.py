@@ -113,7 +113,8 @@ class Stage(StrictModel):
 class DerivedField(StrictModel):
     """A fact computed by code from other facts (never by the LLM).
 
-    ops: months_between(start, end), true_if_all(fields...), document_complete(doc_type, required),
+    ops: months_between(start, end), true_if_all(fields...), false_if_all(fields...) (False when every field is
+    known and true: "no visa needed" once the visa-free days are known), document_complete(doc_type, required),
     today() (the evaluation date), missing_documents(doc_types) (how many of these documents are not read yet) and
     documents_complete(doc_types) (all of them are read). The last two stay unknown until a first document is read.
     add_days(date_field, days): a date plus a number of days, given as a field or as a number written in the pack
@@ -123,7 +124,7 @@ class DerivedField(StrictModel):
     An explicit value of the field (a document, an answer) always wins over the derivation.
     """
     field: str
-    op: Literal["months_between", "true_if_all", "document_complete", "today", "missing_documents",
+    op: Literal["months_between", "true_if_all", "false_if_all", "document_complete", "today", "missing_documents",
                 "documents_complete", "add_days", "lookup"]
     args: list[str] = Field(default_factory=list)
     doc_type: str = ""

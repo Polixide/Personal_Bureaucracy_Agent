@@ -102,7 +102,10 @@ def missing_fields(results: list[RuleResult]) -> list[str]:
     return fields
 
 
-STATABLE_OPS = ("add_days",)    # a computed date the user may also state (a visa holder states the end of the visa)
+# Derived values the user may also state when code cannot compute them (a visa holder states the end of the visa,
+# someone from a nationality not in the table says whether a visa was needed). They are asked only once the documents
+# that give their inputs are read (upload_instead), so a document answers them first.
+STATABLE_OPS = ("add_days", "true_if_all", "false_if_all")
 
 
 def derived_inputs(pack: Pack, field: str, seen: set[str] | None = None) -> list[str]:
@@ -236,7 +239,7 @@ class Question(BaseModel):
     question: str
     rule_ids: list[str]
     documents: list[str] = Field(default_factory=list)   # doc types whose upload answers it
-    upload_instead: bool = False   # a yes/no about having a document that is not uploaded: the upload answers it
+    upload_instead: bool = False   # a document not read yet would give it: ask for the upload, not the value
     choices: dict[str, str] = Field(default_factory=dict)   # text shown -> value stored
 
 
@@ -317,7 +320,7 @@ def open_questions(pack: Pack, results: list[RuleResult], waiting: set[str] | No
                     any(field in spec.args for spec in pack.procedure.derived if spec.field in r.missing_fields))]
         doc_types = document_types_for(pack, [field])
         spec = pack.field(field)
-        instead = spec.type == "bool" and bool(doc_types) and not read & set(doc_types)
+        instead = bool(doc_types) and not read & set(doc_types)     # a document not read yet gives it: upload
         questions.append(Question(field=field, question=field_question(pack, field), rule_ids=rule_ids,
                                   documents=doc_types, upload_instead=instead, choices=spec.choices))
     return questions
@@ -478,6 +481,17 @@ MODEL_QUOTE_CHARS = 160
 MODEL_LATER = 6         # questions about later steps the model sees
 
 
+def upload_first(briefing: Briefing) -> dict[str, list[str]]:
+    """Documents not read yet and the open questions each would answer: ask for these uploads, not the values."""
+    labels = {line.doc_type: line.label for line in briefing.documents}
+    found: dict[str, list[str]] = {}
+    for question in briefing.questions:
+        if question.upload_instead:
+            for doc_type in question.documents:
+                found.setdefault(labels.get(doc_type, doc_type), []).append(question.field)
+    return found
+
+
 def state_for_model(briefing: Briefing) -> dict:
     """The briefing as short data for the model's prompt, without empty parts.
 
@@ -501,6 +515,7 @@ def state_for_model(briefing: Briefing) -> dict:
                      "sources": p.source_ids, "quote": p.quote[:MODEL_QUOTE_CHARS]} for p in briefing.problems + briefing.advice],
         "questions": [{"field": q.field, "question": q.question} | ({"choices": q.choices} if q.choices else {})
                       for q in [q for q in briefing.questions if not q.upload_instead][:MODEL_QUESTIONS]],
+        "upload_first": upload_first(briefing),
         "later_steps": [q.question for q in briefing.later[:MODEL_LATER]],
         "values_to_check": [f"{v.field} = {v.value} (from {v.origin})" for v in briefing.to_check],
         "conflicts": briefing.conflicts, "waiting_for_approval": [item["title"] for item in briefing.pending],

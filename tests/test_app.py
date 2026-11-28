@@ -399,13 +399,15 @@ def test_the_now_box_asks_one_thing_at_a_time_and_a_click_answers_it(page_env):
             break
         next(button for button in page.button if button.label in SKIP_LABELS).click()
         page.run()
-    assert any("Did you enter Türkiye with your passport?" in m.value for m in page.markdown)
+    # "Did you enter with your passport?" is answered by the entry stamp since 2026-11-28 (migration_plan 10.13):
+    # the first yes/no question is now one no document answers
+    assert any("Are you currently in Türkiye?" in m.value for m in page.markdown)
     widget(page.button, "Yes").click()
     page.run()
     assert not page.exception
     with TwinStore(page_env) as store:
         facts = {f.field: f for f in store.current_facts("demo-user", IKAMET.id)}
-    assert facts["entered_with_passport"].value is True and facts["entered_with_passport"].confirmed
+    assert facts["is_in_turkiye"].value is True and facts["is_in_turkiye"].confirmed
 
 
 def test_an_approved_e_mail_opens_in_gmail_already_filled_in(page_env):

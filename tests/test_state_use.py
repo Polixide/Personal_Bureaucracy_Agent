@@ -112,3 +112,42 @@ def test_the_latest_permit_end_the_passport_allows_is_computed(procedure_id):
         service.record_app_value(store, pack, "u", "passport_expiry_date", "2027-07-15")
         ctx = ToolContext(store=store, packs={pack.id: pack}, user_id="u", today=TODAY, procedure_id=pack.id)
         assert ctx.view().values["latest_permit_end_for_passport"] == date(2027, 5, 16)
+
+
+# ------------------------------------------- ask only what no document gives --
+def briefing_with(facts: dict, read: list[str]):
+    from src.twin.models import TwinDocument
+    documents = [TwinDocument(doc_id=f"d{i}", file_path=f"{doc_type}.pdf", status="analyzed", doc_type=doc_type)
+                 for i, doc_type in enumerate(read)]
+    with TwinStore(":memory:") as store:
+        store.set_active_procedure("u", PACK.id)
+        for field, value in facts.items():
+            service.record_app_value(store, PACK, "u", field, value)
+        ctx = ToolContext(store=store, packs={PACK.id: PACK}, user_id="u", today=TODAY, procedure_id=PACK.id)
+        view = ctx.view()
+        return build_briefing(PACK, documents, [], view, evaluate_rules(PACK, view.fact_map()))
+
+
+def test_a_value_a_document_would_give_is_not_asked_before_that_document_is_read():
+    """User feedback (2026-11-28): the agent asked for values its documents should give, so the case was slow."""
+    briefing = briefing_with({}, [])
+    asked = [q for q in briefing.questions if not q.upload_instead]
+    assert all(not q.documents for q in asked)                      # only what no document gives
+    assert "nationality" not in [q.field for q in asked] and "passport_expiry_date" not in [q.field for q in asked]
+    upload = state_for_model(briefing)["upload_first"]
+    assert any("nationality" in fields for fields in upload.values())
+    kinds = [step.kind for step in briefing.steps]
+    assert kinds.index("upload") < kinds.index("answer")              # uploads come before questions
+
+
+def test_a_value_the_read_document_did_not_give_is_asked():
+    briefing = briefing_with({}, ["passport_identity_page"])           # read, but the nationality was not found
+    asked = {q.field for q in briefing.questions if not q.upload_instead}
+    assert "nationality" in asked and "passport_expiry_date" in asked
+
+
+def test_answers_implied_by_documents_are_not_asked():
+    state = state_of({"entry_stamp_present": True, "nationality": "Italian"})
+    assert state["known_facts"]["entered_with_passport"] == "True"      # the stamp is in the passport
+    assert state["known_facts"]["visa_required"] == "False"             # 90 visa-free days for this nationality
+    assert {"entered_with_passport", "visa_required"} <= set(state["computed_by_code"])
