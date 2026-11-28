@@ -492,6 +492,22 @@ In this run, valid tool calls were 100%, with 3.3 steps on average, 0 loops and 
 identification was 10/10, including "ambiguous → ask the user". Memory across sessions (Twin closed and reopened)
 passed 10/10 checks.
 
+**Live with GPT** (gpt-6.1-terra, effort low, 2026-11-28; `docs/eval_results_openai.md`, `ikamet_first`, 7 scenarios):
+
+| System | Verdict accuracy | Fail recall | Valid answer rate | Pass@1 | Model calls | Seconds (avg / p95) | Cost (7 runs) |
+|---|---|---|---|---|---|---|---|
+| A: static checklist | 0.829 | 0.0 | 0.57 | 1/7 | 0 | 0.01 | – |
+| B: one LLM call, no state, rules or tools | 0.829 | 0.0 | 0.43 | 1/7 | 1 | 3.5 / 5.5 | $0.011 |
+| **D: our agent** | **0.876** | **1.0** | **1.0** | **6/7** | 7 | 14.4 / 35.7 | $0.14 |
+
+D answered every scenario with a reply that passed Gate 1, found every failing rule and never invented a date or a
+rule. Its one miss (`07-unknown-information`, all 30 rules unknown) is a measurement point: the reply said that
+nothing was known yet but listed only 4 of the 30 unknown rules as claims, and the metric counts an unlisted rule as
+"pass" (hence unknown kept 0.13). Procedure identification 4/4, memory across sessions 10/10.
+**Chat with GPT** (`docs/eval_chat_openai.md`): 8/8 replies passed Gate 1 at the first try, 8/8 had the expected
+effect, 8/8 cited only real sources; 7.8 s per turn, about 8,200 tokens, $0.075 for the 8 turns (local qwen2.5:3b:
+6/8, 69 s per turn).
+
 **Reading documents** (`docs/eval_documents.md`, 13 files: text, scans, photos, multi-document PDFs, public
 specimens):
 

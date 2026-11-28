@@ -1321,7 +1321,9 @@ def run_extraction(store: TwinStore, ctx: ToolContext, doc_id: str, doc_type: st
 
 # ------------------------------------------------------- view: evaluation --
 MEASURED_REPORTS = [
-    ("Agent vs baselines (A static checklist, B single LLM, D our agent)", "docs/eval_results.md"),
+    ("Agent vs baselines, live with GPT (gpt-6.1-terra, effort low)", "docs/eval_results_openai.md"),
+    ("The chat assistant, live with GPT", "docs/eval_chat_openai.md"),
+    ("Agent vs baselines, offline pipeline check (A static checklist, B single LLM, D our agent)", "docs/eval_results.md"),
     ("Retrieval: keyword vs embedding vs hybrid", "docs/eval_rag_compare.md"),
     ("Live agent on the Kimlik packs (qwen3:4b)", "docs/eval_live_tc_kimlik_first.md"),
     ("The chat assistant on 8 typical messages", "docs/eval_chat.md"),
