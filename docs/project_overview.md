@@ -464,7 +464,7 @@ the pack: the authority fixes them, nobody decides them.
 
 ## 7. Evaluation and results
 
-**Tests:** 1138 automated tests pass (`python -m pytest -q`). The LLM is always mocked, and a real model
+**Tests:** 1211 automated tests pass (`python -m pytest -q`). The LLM is always mocked, and a real model
 call fails a test.
 
 **Metrics** (every one defined in `docs/metrics.md`; pass@k, p95, tokens/cost, reflection recovery and
@@ -587,7 +587,7 @@ development goals and 9/12 held out, with no wrong pack (the 3 others are ties, 
 | `src/memory/episodes.py` | lessons from validated repairs |
 | `procedures/` | the four Procedure Packs |
 | `eval/` | baselines A / B / D, metrics, document / chat / RAG / memory evaluations |
-| `tests/` | 1138 tests |
+| `tests/` | 1211 tests |
 | `docs/modules/` | one page per module; `docs/migration_plan.md` holds every decision |
 
 ---
