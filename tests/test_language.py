@@ -72,3 +72,27 @@ def test_requests_to_prepare_something_are_understood_in_other_languages():
     assert asks_to_prepare("Puoi prepararmi un promemoria?")
     assert asks_to_prepare("Scrivi una bozza di email per l'IRO")
     assert not asks_to_prepare("Ciao, a che punto sono?")
+
+
+def test_code_names_the_language_of_the_message_for_the_model():
+    """A small local model answered an Italian message in English: code now names the reply language."""
+    from src.language import message_language
+    assert message_language("Ciao! A che punto sono e cosa devo fare adesso?") == "Italian"
+    assert message_language("What should I do now?") == "English"
+    assert message_language("Bonjour, je dois faire quoi ?") == "French"
+    assert message_language("ok") is None                       # not clear: the model decides
+
+
+def test_the_chat_prompt_says_which_language_to_answer_in(tmp_path):
+    from agent_helpers import USER, seed
+    from fakes import ScriptedBackend
+    from src.agent.chat import run_chat
+    from src.pack import load_all_packs
+    from src.twin.store import TwinStore
+    with TwinStore(tmp_path / "twin.sqlite") as store:
+        seed(store, {})
+        backend = ScriptedBackend([{"thought": "Answer.", "action": "final_answer",
+                                    "args": {"summary": "Sei al passo 1: carica il passaporto."}}])
+        run_chat("Ciao, cosa devo fare adesso?", store, load_all_packs(), USER, date(2026, 11, 30), backend,
+                 review=False)
+    assert "REPLY LANGUAGE: Italian" in backend.calls[0]["messages"][1]["content"]

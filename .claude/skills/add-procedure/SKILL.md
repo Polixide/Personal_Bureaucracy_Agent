@@ -28,6 +28,20 @@ A procedure is a folder, not code. Create `procedures/<id>/` with:
      check digits and fills `holder_name`, `birth_date`, `expiry_date`, `document_number`, `nationality`).
    Check a new document with `python -m eval.document_eval` after adding a synthetic sample to
    `eval/document_samples.py`.
+   The journey (src/agent/journey.py; nothing in it is a gate):
+   - `stages`: the official steps the user does outside, in order: `{id, title, requires, done_when, done_date,
+     on_done, deadline, how, source_ids}`. `done_when` = yes/no fields the user's "I did it" sets true (add a field
+     with `"ask": "later"` such as `"applied_at_office"`); `done_date` = the date field set to the day it was done;
+     `on_done` = values doing the step shows ("applied online" = the official channel); `deadline` = a date field shown
+     as "do it by"; `how` = one or two sentences on where and how, backed by `source_ids`. Give sections a `stage` so
+     their rules are shown with that step, and a document a step produces (an application form) `"after": "<stage>"`.
+   - `todos`: what the user prepares or does, instead of yes/no questions ("Sign the printed form", "Pay the fee and
+     keep the receipt"): `{id, title, detail, options: [{label, sets: {field: value}}], input, stage, source_ids}`. The
+     first option is the usual outcome; `input` is a field asked in the same card (the date a photo was taken).
+     Fields a to-do or a step fills are never asked as questions.
+   - deductions: a `derived` field with `"confirm": true` ("in Türkiye" from the entry stamp, requested dates from the
+     programme dates) is shown as a value to confirm with one click and counts only then; `value_if_all` with `value`
+     computes a code from known facts (an exchange student asks for the short-term permit).
 2. `rules.json`: list of rules (see the `add-rule` skill for the format).
 3. `sources.json`: list of `{source_id, title, url, retrieved_at, authority}`.
    Do NOT invent URLs or dates. Ask the user for them, or mark rules `"status": "unverified"`.

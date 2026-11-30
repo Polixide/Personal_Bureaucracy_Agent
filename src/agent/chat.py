@@ -43,7 +43,7 @@ from src.agent.loop import assistant_message, error_message
 from src.agent.orchestrator import Orchestrator, RunState, log_result, make_context, reflection, repair_message
 from src.agent.stated import stated_in, states_something
 from src.agent import gate0
-from src.language import plain_lower
+from src.language import message_language, plain_lower
 from src.llm import (USAGE, Backend, LLMError, ask_structured, is_cloud_backend, local_backend, to_json,
                      usage_summary)
 from src.memory.episodes import lessons_for
@@ -563,6 +563,9 @@ def chat_intro(message: str, ctx: ToolContext, briefing: Briefing | None, histor
     parts.append(f"TOOLS: {to_json(describe_tools(tools))}")
     if lessons:
         parts.append(f"LESSONS FROM PAST REPAIRS (avoid these mistakes): {to_json(lessons)}")
+    language = message_language(message)
+    if language is not None and language != "English":
+        parts.append(f"REPLY LANGUAGE: {language} (the language of MESSAGE)")
     parts.append(f"MESSAGE: {message}")
     return "\n".join(parts)
 

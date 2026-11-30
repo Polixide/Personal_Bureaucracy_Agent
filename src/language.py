@@ -55,6 +55,34 @@ STATEMENT_STARTS = {
     "eu", "meu", "minha", "sim", "nao",                                                  # Portuguese
 }
 
+# Frequent short words of each language: code names the language of a message, so even a small local model is told
+# explicitly which language to answer in (seen 2026-11-30: qwen2.5:3b answered an Italian message in English).
+LANGUAGE_WORDS = {
+    "English": {"the", "is", "what", "how", "my", "do", "where", "when", "please", "hello", "hi", "thanks", "need",
+                "should", "can", "have", "am", "are"},
+    "Italian": {"ciao", "che", "sono", "cosa", "devo", "il", "di", "per", "non", "come", "punto", "adesso", "grazie",
+                "ho", "mi", "una", "del", "della", "quando", "dove", "perche", "posso", "mio", "mia", "buongiorno"},
+    "Spanish": {"hola", "que", "soy", "estoy", "como", "para", "por", "los", "las", "tengo", "donde", "cuando",
+                "gracias", "necesito", "puedo", "mi", "es"},
+    "French": {"bonjour", "je", "suis", "est", "pour", "les", "des", "une", "comment", "merci", "quand", "ou", "dois",
+               "mon", "ma", "peux", "avec"},
+    "German": {"hallo", "ich", "bin", "ist", "und", "die", "der", "das", "wie", "was", "wann", "danke", "muss",
+               "mein", "meine", "kann"},
+    "Turkish": {"merhaba", "ben", "ne", "nasil", "icin", "bir", "ve", "var", "yok", "tesekkurler", "nerede", "neden"},
+    "Portuguese": {"ola", "eu", "sou", "estou", "nao", "obrigado", "obrigada", "onde", "preciso", "posso", "meu",
+                   "minha"},
+}
+
+
+def message_language(message: str) -> str | None:
+    """The language most of the message's frequent words belong to, or None when it is not clear (a tie, no hit)."""
+    found = words_of(message)
+    scores = {language: len(found & words) for language, words in LANGUAGE_WORDS.items()}
+    best = max(scores.values())
+    leaders = [language for language, score in scores.items() if score == best]
+    return leaders[0] if best > 0 and len(leaders) == 1 else None
+
+
 # Words that, just before "submitted / paid / sent", mean it did NOT happen or is a condition ("nothing is sent",
 # "once your application is submitted", "non è stato inviato", "dopo che hai pagato").
 NOT_DONE_WORDS = {

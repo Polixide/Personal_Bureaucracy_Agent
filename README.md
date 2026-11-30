@@ -5,8 +5,10 @@ University). You state a goal in plain language, for example *"I want to apply f
 - identifies the procedure,
 - tells you what to upload,
 - reads your documents and works out where you are, what is missing and what looks wrong,
-- prepares artifacts (calendar file, e-mail draft, filled PDF, checklist), trying official steps in a
-  sandbox first.
+- prepares artifacts (calendar file, e-mail draft, filled PDF, checklist), with an optional try of official steps
+  in a sandbox,
+- guides you through the official steps one at a time: what to prepare, what to confirm with one click, the deadline,
+  and "I did it" when a step is done. Nothing is a gate: a requirement not met is explained, never a block.
 
 Nothing leaves the Digital Twin before you approve it, and the agent never acts on a real service.
 
@@ -41,8 +43,9 @@ user ─► Gate 0 ─► orchestrator (ReAct: decide → act → observe) ─�
 - **Digital Twin as an environment** (`src/twin/`). SQLite stores facts with provenance and validity dates,
   events, proposals, simulations and episodes:
   - **real → twin:** documents, statements, confirmations, reported outcomes, rule updates;
-  - **twin → real:** approved artifacts only (`src/sandbox/approval.py`), after the mock world
-    (`src/sandbox/mock_world.py`) accepted the stage.
+  - **twin → real:** approved artifacts only (`src/sandbox/approval.py`); for a stage-bound artifact the mock world
+    (`src/sandbox/mock_world.py`) is consulted and its finding is reported with the approval (it advises, it does
+    not block).
 - **Procedure Packs** (`procedures/<id>/`). A procedure is data: `procedure.json`, `rules.json` (JSON condition
   trees, three-valued logic), `sources.json`, `sources_text/` and `eval/scenarios.json`. Adding a procedure
   changes no engine code.
@@ -141,6 +144,8 @@ python -m eval.chat_eval                 # the chat assistant on 8 typical messa
 
 ### The app
 The look comes from Marco's interface (`feature/marco-integration-review`), reproduced on our engine: the current step in a dark teal hero, the stages as a numbered rail in the sidebar, *Your next step* beside the assistant.
+Since 2026-11-30 the hero is the current official step (deadline, how it is done, **I did it**, *Not done yet*), and
+the Now box shows to-dos, one-click confirmations of what code deduced, and office checks (docs/modules/journey.md).
 - **Sidebar.** Your profile name (the same name continues where you left off), the procedure, the **AI model**
   (Local / OpenAI) with what leaves the computer, today's date, and *Reset* (clear the conversation, or delete the
   profile).

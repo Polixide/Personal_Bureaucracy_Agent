@@ -59,3 +59,10 @@ python -m pytest -q tests/test_twin_store.py tests/test_twin_facts.py tests/test
   deleted with the user, or with "Clear the conversation"). A v2 or v3 file gains the missing tables on open, with
   its data kept (`MIGRATIONS` in `store.py`). Schema v1 files (Neda's milestone-1 store) are refused; no such data exists.
 - **Concurrency.** One process at a time per database file. This is a local prototype.
+
+## Deductions, steps and to-dos (2026-11-30)
+A derived field with `"confirm": true` is a deduction: its value goes to `FactView.implied` (never to the rules) and
+the app shows it as a value to confirm with one click. `service.mark_stage_done` / `undo_stage` / `record_todo` record
+what the user did with one real -> twin event; the values use the app source, so "Not done yet" replaces "done"
+instead of making two sources disagree. Correcting a document value closes its unsure reading
+(`correct_document_field`), and `source_values(view, doc_id)` gives the one current value per field of a document.

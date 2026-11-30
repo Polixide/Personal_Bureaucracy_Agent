@@ -85,3 +85,10 @@ python -m src.pack validate ikamet_first
   official pages. Each file says so in its header; replace them with the saved page text.
 - **Truncated URL.** `GOV_RESIDENCE_INFO` keeps its truncated URL and is flagged in `notes`.
 - **Field types.** Only `bool`, `int`, `str` and `date` are supported; there are no lists or money amounts.
+
+## Steps, to-dos and deductions (2026-11-30)
+`Stage` has `done_when` (yes/no fields "I did it" sets), `done_date`, `on_done`, `deadline`, `how`, `source_ids`;
+`Section.stage` ties a section's rules to a step; `DocumentSpec.after` names the step that produces a document;
+`Todo` (`options` with `sets`, `input`, `stage`, `source_ids`) replaces yes/no questions; `DerivedField.confirm` marks
+a deduction and op `value_if_all` computes a code from known facts. `validate_pack` checks every reference and value
+(`_check_journey`, `_check_todos`). See docs/modules/journey.md and the add-procedure skill.

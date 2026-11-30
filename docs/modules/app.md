@@ -18,6 +18,13 @@ has *How I got this answer* (`turn_graph`, `team_graph` drawn with `st.graphviz_
 
 Before a procedure is chosen, the page is the conversation alone.
 
+**The journey (2026-11-30):** the hero is the current official step: "Step 1 of 4 · Online e-İkamet application",
+ready or still to prepare (never a block), the deadline with the days left, how the step is done, **I did it** (with
+the day it was done) and an optional *Try it in the sandbox first*; *Not done yet* undoes the last step. The Now box
+has cards for to-dos (one button per outcome, an input when needed), office checks, the step itself and deductions to
+confirm ("Are you currently in Türkiye? yes — deduced from your entry stamp"). A document uploaded in the Now card is
+recognised first (the asked-for type is only a fallback), and a document card shows one value per field.
+
 **Look (2026-11-28):** the interface of Marco's branch (`feature/marco-integration-review`) reproduced on these
 functions: the current official step in a dark teal hero (compact strip on the other views), the stages as a numbered
 rail in the sidebar with *Open current step* / *Ask about this step* / *Checks and warnings*, *Now: your next step*

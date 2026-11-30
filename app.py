@@ -84,6 +84,7 @@ THEME_CSS = """<style>
     color: #d2eaf0; text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.78rem;
 }
 .st-key-case_hero h1, .st-key-welcome_hero h1 { font-size: clamp(1.6rem, 3.6vw, 2.6rem); letter-spacing: -0.03em; line-height: 1.12; }
+.st-key-case_hero [data-testid="stBaseButton-secondary"] :is(p,span) { color: #123e42; }
 .st-key-case_strip { background: #153b50; border-radius: 0.75rem; padding: 0.85rem 1.2rem; }
 .st-key-case_strip p, .st-key-case_strip strong { color: #f4fbfc; }
 .st-key-next_task { border-left: 3px solid #328980; padding-left: 0.4rem; }
@@ -716,7 +717,7 @@ def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing
         st.title("Ready to do it" if current.ready else "Preparing this step")
         st.write(step_status_line(current, ctx.today))
         if current.how:
-            st.caption(current.how)
+            st.markdown(current.how)
         st.progress(briefing.checks_passed / max(briefing.checks_total, 1), text=progress)
         step_buttons(store, ctx, pack, current, "hero")
         undo_last_step(store, ctx, pack, briefing)
@@ -724,7 +725,7 @@ def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing
 
 def step_status_line(current, today: date) -> str:
     """'Ready: do it by 9 December 2026 (9 days left).' / 'Still to prepare: 2 things. Do it by ...'."""
-    state = "Ready to do it" if current.ready else f"Still to prepare: {len(current.open_rules)} thing" + (
+    state = "Everything this step needs is fine" if current.ready else f"Still to prepare: {len(current.open_rules)} thing" + (
         "s" if len(current.open_rules) != 1 else "") + " (you can go ahead anyway)"
     if current.deadline is None:
         return state + "."

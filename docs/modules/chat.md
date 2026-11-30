@@ -8,17 +8,24 @@ a tax number?"), tell the assistant something new ("I lost my card last week"), 
 tabs show point by point — and it is checked by code before it is shown.
 
 ## The briefing (`briefing.py`, no model)
-`build_briefing(pack, documents, proposals, view, results)` returns one ordered plan:
+`build_briefing(pack, documents, proposals, view, results)` returns one ordered plan for the **current official
+step** (src/agent/journey.py; since 2026-11-30 nothing in it is a gate):
 
 | order | kind | what | example |
 |---|---|---|---|
 | 1 | decide | actions waiting for approval | Approve or deny: checklist |
-| 2 | fix | blocking requirements that fail (with their source) | Fix: the passport must be valid 60 days beyond the permit |
-| 3 | confirm | values to check, documents that disagree | Check the latest entry date: 2026-09-15 (from you) |
-| 4 | upload | documents that answer open questions (most useful first) | Upload, if you have it: the ID card — it answers: birth date |
-| 5 | answer | the remaining questions | Why do you need a new card? |
-| 6 | improve | advisory requirements not met | Recommended: book an appointment |
-| 7 | try | when nothing blocks: the official step in the sandbox | Try "card application" in the sandbox |
+| 2 | fix | requirements of this step that fail (with their source) | To solve: the passport must be valid 60 days beyond the permit |
+| 3 | confirm | values to check, deductions of code, documents that disagree | Check: is in turkiye = yes (deduced from your entry stamp) |
+| 4 | upload | documents that answer what the step needs (most useful first) | Upload, if you have it: the ID card — it answers: birth date |
+| 5 | todo | things to prepare, ticked with one click (pack `todos`) | Get a biometric photo (with the day it was taken) |
+| 6 | answer | the remaining questions | Why do you need a new card? |
+| 7 | check | what only the office knows: the user checks it, never asked | Check with the office: the current IRO submission window |
+| 8 | improve | advisory requirements not met | Recommended: book an appointment |
+| 9 | do | the official step itself, with its deadline; "I did it" moves on | Do it: Online e-İkamet application (by 2026-12-09) |
+
+`STATE` for the model also has `journey`, `current_step` (how, deadline, ready), `todos`, `office_checks` and
+`next_steps_need`. The assistant answers in the language of the message (code names it: `REPLY LANGUAGE`), and may
+propose a value that follows from known facts with `record_fact(..., from_fields=[...])`; the user confirms it.
 
 `briefing_markdown` writes it in plain words (the chat's first message, and the reply when the model is not usable).
 The app's helpers that the views share (questions, documents for a question, document status) moved here.

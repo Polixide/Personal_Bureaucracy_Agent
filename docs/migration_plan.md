@@ -877,3 +877,52 @@ Synthetic İkamet states, questions asked now: passport only 19 -> 15, entry sta
 (the nationality, not also the dates computed from it), nationality not in the table 20 -> 17. Tests: 12 new
 (`tests/test_state_use.py`, `tests/test_rules.py`), all failing on the previous code; no existing test changed.
 
+
+## 11. A guided journey instead of gates (branch `release/final-test`, 2026-11-30)
+User request: "a new branch from release/final for every change that makes the agentic system better and more
+natural; there should be no blocking rules: the agent guides, proposes, checks, uses the procedure's sources, proposes
+tools and next steps, answers about the Twin, the state and general questions (marked as general)". Plus four bugs:
+a document uploaded in the Now card was misclassified, multi-page documents were read incompletely, an edited value
+showed both the old and the new value, and the process was confusing. Nothing is committed on `release/final`.
+
+### 11.1 Documents (commit e2a3e4c)
+| Module | Decision | Why |
+|---|---|---|
+| `src/tools/extract_document.py` | **adapt**: `expected_type` (app-only, hidden from the model): the file is recognised first, the asked-for type is used only when nothing says what it is; `complete_typed` also re-reads values the typed reader found ambiguous | The Now card forced its document type on every page (a passport uploaded in the insurance box became the insurance). |
+| `src/document_processing/extractor.py` | **adapt**: `plain_text` writes soft hyphens and non-breaking spaces as "-" and " " | Identifiers printed with soft hyphens ("POL‑SYN‑77881") never matched the model's value and were dropped: the 2-page synthetic policy is now read 6/6 and the student certificate 7/7 (were 5 each, local models). |
+| `src/twin/service.py`, `src/twin/facts.py`, `app.py` | **adapt**: correcting a document value closes the unsure reading of that field; the view hides readings corrected earlier; the document card shows one value per field (`source_values`) | Both values were shown, and the old unsure reading stayed in the assistant's state as a value to check. |
+
+### 11.2 The user's language (commit 02843a8)
+`src/language.py` (word lists). Gate 1 reads the clause before "submitted / paid / sent" ("Nothing is sent until you
+approve it", "Once your application is submitted" are no longer claims), refuses Italian claims too, and counts as rule
+ids only tokens with the procedure's own prefixes ("TR123" is not a rule). Written dates are checked in seven languages;
+`record_fact` accepts a date in the user's language and a yes/no to a question the plan asks; the assistant answers in
+the language of the message, which code names in the prompt (`REPLY LANGUAGE`, a small local model ignored the
+instruction alone); requests to prepare something are recognised by word beginnings in several languages.
+
+### 11.3 The journey (commit b1ea061)
+| Module | Decision | Why |
+|---|---|---|
+| `src/agent/journey.py` | **new**: the official steps as done / now / later; a step is done when the user says so (its `done_when` fields), the current step is the first not done, its rules say what it needs (ready or not, never a gate) | The rail read "the step's rules pass" as "done": four answers marked three steps done, while a complete file stayed on step 1 and the last step could never pass. |
+| `src/models.py`, `src/pack.py` | **adapt**: `Stage.done_when / done_date / on_done / deadline / how / source_ids`, `Section.stage`, `Todo` (+ options, input, stage), `DerivedField.confirm` and op `value_if_all`, `DocumentSpec.after`; validation of all of them | Pack data, so every procedure gets the same behaviour without engine code per procedure. |
+| `src/twin/facts.py`, `src/twin/service.py` | **adapt**: deductions (`confirm`) go to `FactView.implied` and count only after one click; `mark_stage_done`, `undo_stage`, `record_todo` (one real -> twin event, values from the app source so "Not done yet" replaces instead of conflicting) | "Are you in Türkiye?" with the entry stamp read is a deduction to confirm, not a question. |
+| `src/agent/briefing.py` | **adapt**: the plan works on the current step's rules; new kinds `todo`, `check` (what only the office knows), `do` (the step itself, with its deadline); confirmations show deductions; a document produced by a step is asked only after it; the label is the step ("Step 1 of 4: ... (ready to do it, by 9 December 2026)") | With every İkamet document read, step 1 showed 14 questions; now 4 one-click confirmations, 2 to-dos and the step. |
+| `src/sandbox/approval.py` | **adapt**: the promotion check advises: the approved file is written, with the sandbox's note and `sandbox_accepted` in the event | "No blocking rules"; the sandbox is still consulted on every stage-bound approval. |
+| `app.py` | **adapt**: the hero is the current step (deadline, days left, how, "I did it" with the day, optional sandbox try, "Not done yet"); Now cards for to-dos, office checks, the step and deductions | The steps never moved on and the sandbox looked mandatory. |
+| `src/agent/chat.py`, `planner.py`, `prompts.py`, `src/tools/record_fact.py` | **adapt**: STATE has the journey, the current step, to-dos and office checks; prompts say nothing is a gate; `record_fact.from_fields` lets the agent propose a value that follows from known facts (the user confirms it) | The agent guides and proposes instead of interrogating. |
+| `procedures/*/procedure.json` | **adapt (data)**: every step has `done_when`; İkamet: to-dos (photo with its date, financial means, sign the form, card fee, visa fee, insurance valid in Türkiye, declaration signed, scans to IRO), deductions (in Türkiye, requested dates, insurance type), computed `permit_type`, `application_date` (today until the step is done), `insurance_exempt`, `photo_age_months`; kimlik: photo, fee, appointment (with its date), what to bring; extension: sign the form, deadline = current permit end. Rule conditions are unchanged. | Fewer, natural questions for every procedure. |
+
+Kept on purpose: rule conditions and verdicts (the legacy oracle and the eval scenarios are unchanged; offline eval D
+25/25, verdict accuracy 1.0); `missing_fields`; Gate 1's checks on the agent's own words.
+
+Tests adapted because they described the behaviour the user asked to remove (intent kept, setup or wording changed):
+`test_chat::test_briefing_puts_blocking_problems_before_questions` (the label is the step), `test_state_use` (an empty
+step 1 has no question left; the visa question comes with the IRO step; the card fee is a to-do),
+`test_pack_address` (address and documents are tested at the IRO-file step; `permit_type` is computed; the
+fingerprint step is done with "I did it"), `test_sandbox` and `test_two_way_flow` (the promotion check advises),
+`test_app::test_the_now_box_asks_one_thing_at_a_time_and_a_click_answers_it` (the first one-click item is a to-do).
+New tests: `tests/test_document_fixes.py`, `tests/test_language.py`, `tests/test_journey.py`.
+
+Not done in this round: the typed İkamet reader (`src/document_processing/processor.py`, `evidence.py`) still knows
+the İkamet document types and two Sabancı phrases; moving it into the pack would change the legacy reader the tests
+pin down call by call. Other packs use the generic reader, which needs no engine code.
