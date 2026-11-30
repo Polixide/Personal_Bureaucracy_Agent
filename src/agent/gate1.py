@@ -18,13 +18,17 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from src.agent.answer import FinalAnswer
+from src.language import MONTH_NAMES, NOT_DONE_WORDS, plain_lower, words_of
 from src.models import FactMap, Issue, Pack, RuleResult
 
 COMPLETION_CLAIM = re.compile(
     r"\b(?:already|successfully)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
     r"|\b(?:has|have)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
     r"|\b(?:was|were|is|are)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
-    r"|\b(?:i|we)\s+(?:have\s+)?(?:submitted|paid|booked|sent|filed)\b", re.IGNORECASE)
+    r"|\b(?:i|we)\s+(?:have\s+)?(?:submitted|paid|booked|sent|filed)\b"
+    # Italian (the assistant answers in the user's language): "è stata inviata", "ho pagato", "sono già stati spediti"
+    r"|(?:\bè|\bsono|\bho|\bhai|\babbiamo)\s+(?:già\s+)?(?:stat[oaie]\s+)?"
+    r"(?:inviat|pagat|prenotat|approvat|presentat|consegnat|spedit)[oaie]\b", re.IGNORECASE)
 APPROVAL_CLAIM = re.compile(
     r"\b(?:permit|application|request)\b.{0,60}\b(?:officially approved|will be approved|approval is guaranteed)\b"
     r"|\bguaranteed?\b.{0,30}\b(?:approval|acceptance|permit)\b", re.IGNORECASE)
@@ -34,10 +38,7 @@ FAILURE_WORDS = re.compile(
     re.IGNORECASE)
 ISO_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 EUROPEAN_DATE = re.compile(r"(?<!\d)(\d{2})[./](\d{2})[./](\d{4})(?!\d)")
-MONTHS = {name: number for number, names in enumerate(
-    [("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"), ("may",), ("june", "jun"),
-     ("july", "jul"), ("august", "aug"), ("september", "sep", "sept"), ("october", "oct"), ("november", "nov"),
-     ("december", "dec")], start=1) for name in names}
+MONTHS = MONTH_NAMES      # English, Turkish, Italian, Spanish, French, German, Portuguese (src/language.py)
 MONTH_WORD = "(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?"
 DAY_MONTH_YEAR = re.compile(r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+" + MONTH_WORD + r",?\s+(\d{4})(?!\d)", re.IGNORECASE)
 MONTH_DAY_YEAR = re.compile(r"\b" + MONTH_WORD + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)", re.IGNORECASE)
@@ -62,8 +63,9 @@ def dates_in(text: str) -> list[date]:
     """ISO, DD.MM.YYYY / DD/MM/YYYY and written dates ("9 December 2026", "Dec 9, 2026") in the text.
 
     Impossible dates are skipped. Written dates were added on 2026-11-28: before, a date in words passed Gate 1
-    unchecked.
+    unchecked. Since 2026-11-30 month names are read in the user's language too ("9 dicembre 2026").
     """
+    text = plain_lower(text)
     found = []
     for year, month, day in ISO_DATE.findall(text):
         found.append((int(year), int(month), int(day)))
@@ -141,13 +143,28 @@ def check_failed_rules_addressed(answer: FinalAnswer, gate: GateContext) -> list
             and r.section not in later]
 
 
+def not_done_before(sentence: str, start: int) -> bool:
+    """The words just before "submitted / paid / sent" say it did not happen or is a condition.
+
+    "Nothing is sent until you approve it", "Once your application is submitted, ..." and "non è stato inviato" were
+    refused as completion claims (found 2026-11-30). Only the clause before the verb counts (after the last comma).
+    """
+    clause = re.split(r"[,;:()]", sentence[:start])[-1]
+    return "n't" in clause.casefold() or bool(words_of(clause) & NOT_DONE_WORDS)
+
+
+def claims_completion(sentence: str) -> bool:
+    """A sentence that says something was submitted, paid, booked, sent or approved (not negated, not a condition)."""
+    return any(not not_done_before(sentence, match.start()) for match in COMPLETION_CLAIM.finditer(sentence))
+
+
 def check_text_claims(text: str) -> list[Issue]:
     """Completion / approval language, except sentences that quote what the user reported."""
     issues = []
     for sentence in sentences(text):
         if REPORTED_BY_USER.search(sentence):
             continue
-        if COMPLETION_CLAIM.search(sentence):
+        if claims_completion(sentence):
             issues.append(Issue(code="COMPLETION_CLAIM", item=sentence[:80],
                                 message="Do not say anything was submitted, paid, booked, sent or approved; you only prepare"))
         if APPROVAL_CLAIM.search(sentence):
@@ -180,9 +197,22 @@ def check_action_refs(answer: FinalAnswer, gate: GateContext) -> list[Issue]:
             for action in answer.next_actions if action.ref not in rule_ids | gate.refs]
 
 
+def rule_prefixes(gate: GateContext) -> set[str]:
+    """The capital letters this procedure's rule ids start with (the part before the three digits)."""
+    ids = {r.rule_id for r in gate.results} | ({rule.rule_id for rule in gate.pack.rules} if gate.pack else set())
+    return {match.group(0) for match in (re.match(r"[A-Z]+", rule_id) for rule_id in ids) if match}
+
+
 def check_rule_ids_in_text(text: str, gate: GateContext) -> list[Issue]:
+    """A token shaped like one of this procedure's rule ids that is not one of them.
+
+    Only the procedure's own prefixes count: a code such as "TR123" in an İkamet answer is not a rule id (found
+    2026-11-30). Without a procedure every rule-shaped token counts.
+    """
     rule_ids = {r.rule_id for r in gate.results}
-    found = sorted(set(RULE_ID_LIKE.findall(text)) - rule_ids - gate.refs)
+    prefixes = rule_prefixes(gate)
+    found = sorted(token for token in set(RULE_ID_LIKE.findall(text)) - rule_ids - gate.refs
+                   if not prefixes or re.match(r"[A-Z]+", token).group(0) in prefixes)
     return [Issue(code="INVENTED_RULE_ID", item=token, message=f"{token} is not a rule of this procedure") for token in found]
 
 

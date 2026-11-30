@@ -43,6 +43,7 @@ from src.agent.loop import assistant_message, error_message
 from src.agent.orchestrator import Orchestrator, RunState, log_result, make_context, reflection, repair_message
 from src.agent.stated import stated_in, states_something
 from src.agent import gate0
+from src.language import plain_lower
 from src.llm import (USAGE, Backend, LLMError, ask_structured, is_cloud_backend, local_backend, to_json,
                      usage_summary)
 from src.memory.episodes import lessons_for
@@ -61,8 +62,10 @@ from src.twin.store import TwinStore
 # Offered only when the message asks to prepare or try something (a small model used them unasked).
 OTHER_PROCEDURE_SCORE = 2   # alias words a message needs to offer switching procedure
 PREPARE_TOOLS = ("build_checklist", "create_ics", "draft_email", "fill_pdf", "simulate_submission")
-PREPARE_WORDS = ("prepare", "make", "create", "draft", "write", "checklist", "list", "email", "e-mail", "mail",
-                 "calendar", "remind", "reminder", "form", "fill", "pdf", "try", "simulate", "sandbox", "test")
+# Word beginnings that ask to prepare or try something, in the users' languages ("prepara", "promemoria", "bozza").
+PREPARE_WORDS = ("prepar", "make", "creat", "crea", "draft", "write", "scriv", "bozz", "checklist", "list", "email",
+                 "e-mail", "mail", "calend", "remind", "promemor", "recordat", "rappel", "form", "modul", "compil",
+                 "fill", "pdf", "try", "prova", "simul", "sandbox", "test")
 SKIPPED_CHECKS = {"MISSING_FAILED_RULE", "UNVERIFIED_NOT_LABELLED"}
 UNVERIFIED_NOTE = "Note: some rules of this procedure are unverified, so check this with the official office."
 INFORMATIONAL_NOTE = ("General information only: there is no checklist for this procedure, so nothing was checked "
@@ -121,7 +124,8 @@ How to work:
    "next_actions": [{"title": "...", "ref": "<the ref of a STATE step>"}]}
    A status is exactly "pass", "fail" or "unknown", copied from STATE. A ref is the "ref" of a STATE step, nothing else.
 
-How to write the summary: like a helpful person, in English, in short paragraphs or numbered steps. When the user
+How to write the summary: like a helpful person, in the language of the user's MESSAGE (English when unsure), in
+short paragraphs or numbered steps. Keep field names, rule ids and refs exactly as STATE writes them. When the user
 asks where they are or what to do, walk through the PLAN in order: what is already fine, what blocks and why, what
 to do first and how. Answer the question that was asked; do not repeat the whole plan every time.
 
@@ -367,7 +371,9 @@ class ChatAgent(Orchestrator):
 
     def _stated(self, args: dict) -> bool:
         pack = self.ctx.pack()
-        return pack is None or stated_in(self.message, pack, str(args.get("field", "")), args.get("value", ""))
+        briefing = current_briefing(self.ctx) or self.briefing
+        asked = {question.field for question in briefing.questions} if briefing is not None else set()
+        return pack is None or stated_in(self.message, pack, str(args.get("field", "")), args.get("value", ""), asked)
 
     def say(self, text: str) -> None:
         if self.progress is not None:
@@ -507,9 +513,12 @@ def offered_tools(message: str, packs: dict[str, Pack], active: str | None, ever
 
 
 def asks_to_prepare(message: str) -> bool:
-    """The message asks to prepare or try something (then the artifact and sandbox tools are offered)."""
-    found = set(re.findall("[a-z-]+", message.casefold()))
-    return any(word in found for word in PREPARE_WORDS)
+    """The message asks to prepare or try something (then the artifact and sandbox tools are offered).
+
+    Word beginnings in several languages, so "Puoi prepararmi un promemoria?" counts (found 2026-11-30).
+    """
+    found = set(re.findall("[a-z-]+", plain_lower(message)))
+    return any(word.startswith(stem) for word in found for stem in PREPARE_WORDS)
 
 
 def _as_date(text: str) -> date | None:

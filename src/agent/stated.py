@@ -6,7 +6,8 @@ facts stay unconfirmed, but they must still come from the user's words. A fact i
 shows it:
   - a date: the same day written in the message (31.12.2026, 2026-12-31, 31 December 2026, December 31, 2026);
   - a number: its digits are in the message;
-  - yes/no: the message uses a word of the field's name or question ("reported" for loss_reported);
+  - yes/no: the message uses a word of the field's name or question ("reported" for loss_reported), or it
+    answers yes / no (in any of the languages of src/language.py) to a question the plan is asking right now;
   - text: a word of the value is in the message ("lost" for "lost (or stolen)").
 Otherwise the call is refused and the model is told to ask the user.
 """
@@ -15,13 +16,10 @@ from datetime import date
 
 from src.document_processing.evidence import normalized
 from src.document_processing.vision import dates_in, to_date
+from src.language import MONTH_NAMES, NO_WORDS, STATEMENT_STARTS, YES_WORDS, words_of
 from src.models import Pack
 
-MONTHS = {name: number for number, names in enumerate([
-    ("january", "jan", "ocak"), ("february", "feb", "subat"), ("march", "mar", "mart"), ("april", "apr", "nisan"),
-    ("may", "mayis"), ("june", "jun", "haziran"), ("july", "jul", "temmuz"), ("august", "aug", "agustos"),
-    ("september", "sep", "sept", "eylul"), ("october", "oct", "ekim"), ("november", "nov", "kasim"),
-    ("december", "dec", "aralik")], start=1) for name in names}
+MONTHS = MONTH_NAMES      # in the user's language too: "3 settembre 2026" (src/language.py)
 DAY_MONTH_YEAR = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?,?\s+(\d{4})\b")
 MONTH_DAY_YEAR = re.compile(r"\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b")
 STOPWORDS = {"have", "has", "will", "your", "you", "with", "from", "that", "this", "when", "what", "where", "which",
@@ -67,9 +65,6 @@ def shares_word(message: str, text: str) -> bool:
     return False
 
 
-STATEMENT_STARTS = ("i", "i'm", "im", "i've", "my", "we", "our", "it", "yes", "no", "evet", "hayir")
-
-
 def states_something(message: str) -> bool:
     """The message tells something (a date, or a sentence in the first person, or yes/no), not only asks.
 
@@ -85,8 +80,24 @@ def states_something(message: str) -> bool:
     return False
 
 
-def stated_in(message: str, pack: Pack, field: str, value) -> bool:
-    """True when the message shows this value for this field (see the module docstring)."""
+def answers_yes_no(message: str, value) -> bool:
+    """The message says yes (for True) or no (for False), and not both: "Sì, sono in Turchia" -> True."""
+    found = words_of(message)
+    said_yes, said_no = bool(found & YES_WORDS), bool(found & NO_WORDS)
+    if said_yes == said_no:
+        return False
+    return said_yes if value_is_true(value) else said_no
+
+
+def value_is_true(value) -> bool:
+    return value is True or str(value).strip().casefold() in ("true", "yes", "1", "evet", "si", "sì")
+
+
+def stated_in(message: str, pack: Pack, field: str, value, asked: set[str] | None = None) -> bool:
+    """True when the message shows this value for this field (see the module docstring).
+
+    `asked`: the fields the plan is asking right now; a plain yes / no in any language answers one of them.
+    """
     spec = pack.field(field)
     if spec is None:
         return True                      # the tool itself refuses unknown fields
@@ -97,5 +108,7 @@ def stated_in(message: str, pack: Pack, field: str, value) -> bool:
         digits = re.sub(r"\D", "", str(value))
         return bool(digits) and digits in re.sub(r"\D", " ", message).split()
     if spec.type == "bool":
+        if field in (asked or set()) and answers_yes_no(message, value):
+            return True
         return shares_word(message, f"{field.replace('_', ' ')} {spec.question}")
     return shares_word(message, str(value))
