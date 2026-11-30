@@ -30,6 +30,6 @@ def run(args: SimulateInput, ctx: ToolContext) -> SimulateOutput:
 
 SPEC = ToolSpec(
     name="simulate_submission",
-    description="Try an official stage in the sandbox (mock portal) using the current facts. Nothing is sent. "
-                "Artifacts tied to a stage can only be approved after an accepted simulation.",
+    description="Try an official stage in the sandbox (mock portal) on the current facts. Nothing is sent; "
+                "optional, it never blocks the user.",
     input_model=SimulateInput, output_model=SimulateOutput, fn=run, kind="sandbox", roles=("orchestrator",))

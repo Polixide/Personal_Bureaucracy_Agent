@@ -24,6 +24,17 @@ PACK = load_pack("ikamet_first")
 TODAY = date(2026, 11, 18)
 
 
+# Steps done, so the plan works on the step of the IRO file (address, documents, fees): since 2026-11-30 the plan
+# shows what the current official step needs, not every requirement of the procedure at once.
+AT_IRO_FILE = {"online_application_completed": True, "fingerprint_step_completed": True, "gi_number_present": True}
+
+
+def at_iro_file(view):
+    """The same view, with the online application and the fingerprint step done."""
+    view.values.update(AT_IRO_FILE)
+    return view
+
+
 def status(facts: dict, rule_id: str) -> str:
     typed = {name: coerce_fact(PACK, name, value) for name, value in facts.items()}
     return next(r.status for r in evaluate_rules(PACK, typed) if r.rule_id == rule_id)
@@ -85,13 +96,18 @@ def test_office_data_and_computed_values_are_never_asked():
     asked = {q.field for q in open_questions(PACK, evaluate_rules(PACK, {}))}
     assert not asked & {"iro_window_start", "current_iro_window_id", "missing_required_documents_count",
                         "all_core_documents_present", "phone_present"}
-    assert {"turkey_address", "turkey_phone", "permit_type"} <= asked
+    assert {"turkey_address", "turkey_phone"} <= asked
+    # an exchange student asks for the short-term permit: computed since 2026-11-30, not asked
+    assert build_view(PACK, [], [], TODAY).values.get("permit_type") is None
+    assert any(spec.field == "permit_type" and spec.op == "value_if_all" for spec in PACK.procedure.derived)
 
 
-def test_steps_after_the_application_are_asked_later():
+def test_steps_after_the_application_are_done_with_i_did_it_not_asked():
+    """Since 2026-11-30 the fingerprint step is done when the user says so ("I did it"), never a question."""
     later = {q.field for q in open_questions(PACK, evaluate_rules(PACK, {}), when="later")}
-    assert {"fingerprint_step_completed", "gi_number_present"} <= later
-    assert "fingerprint_step_completed" not in {q.field for q in open_questions(PACK, evaluate_rules(PACK, {}))}
+    now = {q.field for q in open_questions(PACK, evaluate_rules(PACK, {}))}
+    assert not {"fingerprint_step_completed", "gi_number_present"} & (later | now)
+    assert PACK.stage("fingerprint").done_when == ["fingerprint_step_completed", "gi_number_present"]
 
 
 def test_questions_do_not_mention_rule_ids():
@@ -99,7 +115,7 @@ def test_questions_do_not_mention_rule_ids():
 
 
 def test_a_yes_no_about_a_missing_document_becomes_an_upload_step():
-    view = build_view(PACK, [], [], TODAY)
+    view = at_iro_file(build_view(PACK, [], [], TODAY))
     briefing = build_briefing(PACK, [], [], view, evaluate_rules(PACK, view.fact_map()))
     passport = next(q for q in briefing.questions if q.field == "passport_id_page_present")
     assert passport.upload_instead
@@ -152,7 +168,7 @@ def test_a_printed_document_title_is_mapped_to_the_code_the_rules_compare():
 
 def test_the_utility_bill_is_optional_and_suggested_only_for_a_title_deed():
     def upload_refs(facts):
-        view = build_view(PACK, [], [], TODAY)
+        view = at_iro_file(build_view(PACK, [], [], TODAY))
         typed = {**view.fact_map(), **{k: coerce_fact(PACK, k, v) for k, v in facts.items()}}
         briefing = build_briefing(PACK, [], [], view, evaluate_rules(PACK, typed))
         return briefing, {step.ref for step in briefing.steps if step.kind == "upload"}

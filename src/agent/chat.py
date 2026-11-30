@@ -91,9 +91,13 @@ procedure in Türkiye. In EVERY step reply with ONE JSON object:
 {"thought": "<one short sentence>", "action": "<tool name or final_answer>", "args": {...}}
 
 Each turn you receive:
-- STATE: computed by code from the user's documents and answers. It says where the user is, which requirements
-  are met or not, the open questions (with their field names), values waiting for the user's check, actions
-  waiting for approval, and the PLAN (ordered steps, each with a ref). STATE is always right.
+- STATE: computed by code from the user's documents and answers. STATE is always right. It holds the official
+  steps (STATE.journey: done / now / later), the CURRENT step (STATE.current_step: what it is, how it is done, its
+  deadline, whether everything it needs is fine), what to prepare for it (STATE.todos), what only the office can
+  confirm (STATE.office_checks), the open questions (with their field names), values waiting for the user's check
+  (also values code deduced, to confirm with one click), actions waiting for approval, and the PLAN (ordered steps,
+  each with a ref). Nothing in STATE is a gate: when something is still open, say what and why it matters, and that
+  the user can still go ahead; the user moves on by pressing "I did it" on the step.
   STATE.known_facts are the user's values (from confirmed documents and answers); STATE.computed_by_code names those
   that code computed from others, for example a deadline (legal_stay_expiry_date = entry date + the visa-free days
   of the user's nationality). USE them: answer with the user's own dates and values. If a value the question needs
@@ -111,7 +115,8 @@ How to work:
    Ask only for what no document gives or what could not be read (STATE.questions).
 3. If the MESSAGE states a fact (a date, yes or no, a number), call record_fact once per fact with the field name
    from STATE.questions, then answer and ask the user to confirm it (it counts only after the user confirms it).
-   Record ONLY what the user wrote in MESSAGE. Code refuses anything else: ask the user instead.
+   Record what the user wrote in MESSAGE; a value that clearly follows from STATE.known_facts may be proposed with
+   from_fields (the facts it follows from): the user confirms it with one click. Code refuses anything else.
 4. If the user asks you to prepare something (a checklist, a calendar reminder, an e-mail draft, a filled form),
    call that tool. It becomes a PROPOSAL the user approves in the app; nothing is sent. STATE.can_prepare lists
    what fits now (date fields for reminders, form ids, contact roles). When those tools are in TOOLS and the next
@@ -125,7 +130,9 @@ How to work:
    A status is exactly "pass", "fail" or "unknown", copied from STATE. A ref is the "ref" of a STATE step, nothing else.
 
 How to write the summary: like a helpful person, in the language of the user's MESSAGE (English when unsure), in
-short paragraphs or numbered steps. Keep field names, rule ids and refs exactly as STATE writes them. When the user
+short paragraphs or numbered steps. Keep field names, rule ids and refs exactly as STATE writes them. Guide: say
+where the user is on the journey, the one thing to do next, and what you can prepare for them (an e-mail, a
+reminder of the deadline, a checklist) as a proposal they approve. When the user
 asks where they are or what to do, walk through the PLAN in order: what is already fine, what blocks and why, what
 to do first and how. Answer the question that was asked; do not repeat the whole plan every time.
 
@@ -335,9 +342,10 @@ class ChatAgent(Orchestrator):
         if decision.action == "search_procedures" and not decision.args.get("query"):
             decision = decision.model_copy(update={"args": {**decision.args, "query": self.message}})
             state = {**state, "decision": decision.model_dump()}      # seen live: the query was left out
-        if decision.action == "record_fact" and not self._stated(decision.args):
-            error = (f"The user did not write a value for {decision.args.get('field')!r} in MESSAGE. Record only facts "
-                     "the user wrote; ask for this one in your final_answer.")
+        if decision.action == "record_fact" and not self._stated(decision.args) and not self._deduced(decision.args):
+            error = (f"The user did not write a value for {decision.args.get('field')!r} in MESSAGE. Record only what "
+                     "the user wrote, or give from_fields (known facts in STATE.known_facts it follows from) to propose "
+                     "a deduction the user confirms; otherwise ask for it in your final_answer.")
             return {"messages": state["messages"] + [assistant_message(decision), error_message(error)],
                     "decision": None, "failures": state["failures"] + 1, "invalid": state["invalid"] + 1,
                     "records": self._record(state, decision, ok=False, error="not stated by the user")}
@@ -368,6 +376,14 @@ class ChatAgent(Orchestrator):
             if section:
                 found.setdefault(section, step.ref)
         return found
+
+    def _deduced(self, args: dict) -> bool:
+        """A deduction: it names known facts it follows from (not itself); the user still confirms it."""
+        sources = [str(name) for name in args.get("from_fields") or []]
+        if not sources or self.ctx.pack() is None or str(args.get("field", "")) in sources:
+            return False
+        known = self.ctx.view().values
+        return all(name in known for name in sources)
 
     def _stated(self, args: dict) -> bool:
         pack = self.ctx.pack()

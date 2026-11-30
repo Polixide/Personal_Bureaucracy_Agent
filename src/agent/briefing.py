@@ -1,14 +1,17 @@
 """Where the user is and what to do next, computed by code from the Twin (no model).
 
-The briefing gathers what the app's views show one by one (documents, requirements, open questions,
-values to confirm, actions waiting for approval) into one ordered plan:
+The plan follows the official steps of the procedure (src/agent/journey.py): it works on the CURRENT step, the first
+one the user has not done yet, and keeps the next steps for later. Nothing in it is a gate: a requirement that is not
+met is a problem to solve or something to prepare, and the user can always say "I did it". The steps of the plan:
   1. decide   actions the agent prepared and the user must approve or deny;
-  2. fix      blocking requirements that fail;
-  3. confirm  values read or stated that wait for the user's check, and documents that disagree;
-  4. upload   documents that would answer open questions;
-  5. answer   the remaining questions;
-  6. improve  advisory requirements that are not met;
-  7. try      when nothing blocks: the official step in the sandbox.
+  2. fix      requirements of this step that fail (a problem to solve);
+  3. confirm  values read, stated or deduced by code that wait for the user's check, and documents that disagree;
+  4. upload   documents that would answer what this step needs;
+  5. todo     things to prepare or do (pack `todos`: "Sign the printed form"), ticked with one click;
+  6. answer   the remaining questions;
+  7. check    what only the office knows (a published submission window): the user checks it, it is never asked;
+  8. improve  advisory requirements that are not met;
+  9. do       the official step itself, with its deadline: "I did it" moves the journey on.
 What the pack marks as later (sections about steps after the application, fields asked "later") is kept apart in
 `later`, and fields the pack never asks (computed, read from documents only, published by an office) are not
 questions. A question that a document not read yet would answer ("Do you have a copy of your passport page?", the
@@ -23,15 +26,18 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.models import Condition, Pack, Rule, RuleResult, Section
+from src.agent.journey import StepState, current_step, done_stages, focus_rules, journey
+from src.models import Condition, Pack, Rule, RuleResult, Section, Todo
+from src.pack import coerce_fact
 from src.twin.facts import FactView, provisional_values
 from src.twin.models import ProposedAction, TwinDocument
 
 OPEN_PROPOSALS = ("proposed", "blocked")
-ORIGIN_WORDS = {"document": "a document", "user_stated": "you", "tool": "a tool", "derived": "computed"}
+ORIGIN_WORDS = {"document": "a document", "user_stated": "you", "tool": "a tool", "derived": "computed",
+                "deduced": "deduced by code"}
 NOTE_CHARS = 220          # how much of a rule's source quote the model sees
 
-StepKind = Literal["decide", "fix", "confirm", "upload", "answer", "improve", "try"]
+StepKind = Literal["decide", "fix", "confirm", "upload", "todo", "answer", "check", "improve", "do", "try"]
 
 
 # ------------------------------------------------------- shared helpers --
@@ -65,10 +71,26 @@ def user_sections(pack: Pack) -> list[Section]:
     return [section for section in ordered if section.delegate]
 
 
-def now_results(pack: Pack, results: list[RuleResult]) -> list[RuleResult]:
-    """Verdicts of the user sections that are about today (not the later steps)."""
+def now_results(pack: Pack, results: list[RuleResult], focus: set[str] | None = None) -> list[RuleResult]:
+    """Verdicts the plan works on now: the current step's (`focus`), or, for a pack without steps, the user
+    sections that are about today (not the later steps)."""
+    if focus is not None:
+        return [result for result in user_results(pack, results) if result.rule_id in focus]
     wanted = {section.id for section in user_sections(pack) if not section.later}
     return [result for result in results if result.section in wanted]
+
+
+def journey_fields(pack: Pack) -> set[str]:
+    """Fields the official steps fill when the user says "I did it": never asked as questions."""
+    names: set[str] = set()
+    for stage in pack.procedure.stages:
+        names |= set(stage.done_when) | set(stage.on_done) | ({stage.done_date} if stage.done_date else set())
+    return names
+
+
+def not_questions(pack: Pack) -> set[str]:
+    """Fields a to-do or an official step fills instead of a question."""
+    return pack.todo_fields() | journey_fields(pack)
 
 
 def later_results(pack: Pack, results: list[RuleResult]) -> list[RuleResult]:
@@ -123,6 +145,21 @@ def derived_inputs(pack: Pack, field: str, seen: set[str] | None = None) -> list
     return inputs
 
 
+def derived_sources(pack: Pack, field: str) -> set[str]:
+    """Every field a derived field is computed from, the intermediate ones too (permit end <- requested end <-
+    programme end); empty for a field that is not derived."""
+    derived = {spec.field: spec for spec in pack.procedure.derived}
+    found: set[str] = set()
+    pending = [field]
+    while pending:
+        name = pending.pop()
+        for arg in derived[name].args if name in derived else []:
+            if arg not in found and arg != field and not arg.strip().lstrip("-").isdigit():
+                found.add(arg)
+                pending.append(arg)
+    return found
+
+
 def askable_fields(pack: Pack, missing: list[str], when: str = "now", have: set[str] | None = None) -> list[str]:
     """Fields the user can answer now (or `when`="later"). A derived field is replaced by the fields it comes from;
     a computed date (STATABLE_OPS) with its own question may also be answered directly, after its inputs.
@@ -132,7 +169,7 @@ def askable_fields(pack: Pack, missing: list[str], when: str = "now", have: set[
     for the entry date only (seen live, 2026-11-28: the nationality was asked again).
     """
     derived = {spec.field: spec for spec in pack.procedure.derived}
-    have = have or set()
+    have = (have or set()) | not_questions(pack)
     asked: list[str] = []
     for field in missing:
         statable = field in derived and derived[field].op in STATABLE_OPS
@@ -144,6 +181,15 @@ def askable_fields(pack: Pack, missing: list[str], when: str = "now", have: set[
             if name not in asked and direct and spec is not None and spec.ask == when:
                 asked.append(name)
     return asked
+
+
+def display_value(pack: Pack | None, field: str, value) -> str:
+    """A value as the user knows it: yes / no, the label of a choice instead of its code, dates as YYYY-MM-DD."""
+    if isinstance(value, bool) or str(value) in ("True", "False"):
+        return "yes" if str(value) == "True" else "no"
+    spec = pack.field(field) if pack is not None else None
+    labels = {stored: label for label, stored in spec.choices.items()} if spec is not None else {}
+    return labels.get(str(value), shown_text(value))
 
 
 def field_label(field: str) -> str:
@@ -259,6 +305,16 @@ class ValueToCheck(BaseModel):
     fact_id: int | None = None
 
 
+class TodoLine(BaseModel):
+    """An open to-do of the current step, as the plan shows it."""
+    todo_id: str
+    title: str
+    detail: str = ""
+    options: list[str] = Field(default_factory=list)
+    input: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+
 class Step(BaseModel):
     """One thing to do, in plan order. `ref` points at what it is about (rule, field, document, action, stage)."""
     kind: StepKind
@@ -294,10 +350,16 @@ class Briefing(BaseModel):
     known: dict[str, str] = Field(default_factory=dict)      # the Twin's values: confirmed facts and computed ones
     computed: list[str] = Field(default_factory=list)        # which of `known` code computed (deadlines, counts)
     provisional: dict[str, str] = Field(default_factory=dict)   # computed from values still waiting for the check
+    journey: list[StepState] = Field(default_factory=list)       # the official steps: done / now / later
+    current: StepState | None = None                              # the step the plan works on
+    todos: list[TodoLine] = Field(default_factory=list)           # things to prepare for the current step
+    checks: list[Requirement] = Field(default_factory=list)       # what only the office knows: the user checks it
+    coming_up: list[str] = Field(default_factory=list)            # what the next steps will need
 
     def refs(self) -> set[str]:
         """Ids an answer about this briefing may point to."""
-        return {step.ref for step in self.steps} | {q.field for q in self.questions} | {d.doc_type for d in self.documents}
+        return ({step.ref for step in self.steps} | {q.field for q in self.questions} | {d.doc_type for d in self.documents}
+                | {step.stage_id for step in self.journey} | {todo.todo_id for todo in self.todos})
 
 
 # ------------------------------------------------------------- build --
@@ -310,22 +372,23 @@ def requirement(pack: Pack, result: RuleResult) -> Requirement:
 
 def open_questions(pack: Pack, results: list[RuleResult], waiting: set[str] | None = None,
                    documents: list[TwinDocument] | None = None, when: str = "now",
-                   known: set[str] | None = None) -> list[Question]:
+                   known: set[str] | None = None, focus: set[str] | None = None) -> list[Question]:
     """One question per askable field, with the rules waiting for it and the documents that would answer it.
 
-    when="now": today's sections; when="later": fields asked later, and today's fields of the later sections.
-    known: the fields the Twin has a value for (never asked again, also not as inputs of a computed value).
+    when="now": the current step's rules (`focus`; today's sections for a pack without steps); when="later": fields
+    asked later, and the fields of the next steps. known: the fields the Twin has a value for (never asked again, also
+    not as inputs of a computed value).
     """
     waiting = waiting or set()
     have = (known or set()) | waiting
     if when == "now":
-        mine = now_results(pack, results)
+        mine = now_results(pack, results, focus)
         fields = askable_fields(pack, missing_fields(mine), have=have)
     else:
         mine = user_results(pack, results)
+        upcoming = later_results(pack, results) if focus is None else [r for r in mine if r.rule_id not in focus]
         fields = askable_fields(pack, missing_fields(mine), "later", have)
-        fields += [f for f in askable_fields(pack, missing_fields(later_results(pack, results)), have=have)
-                   if f not in fields]
+        fields += [f for f in askable_fields(pack, missing_fields(upcoming), have=have) if f not in fields]
     read = {document.doc_type for document in documents or [] if document.status == "analyzed"}
     return [question_for(pack, field, mine, have, waiting, read) for field in fields if field not in waiting]
 
@@ -338,16 +401,21 @@ def question_for(pack: Pack, field: str, mine: list[RuleResult], have: set[str],
     pending = unread_documents(pack, field, have, read)
     deciding = exemption_documents(pack, [pack.rule(rule_id) for rule_id in rule_ids], field, have, read)
     later = inputs_to_learn(pack, field, have) or deciding is None
+    # computed from a value waiting for the user's check (a deduction to confirm): the check comes first
+    checking = bool(derived_sources(pack, field) & waiting)
     return Question(field=field, question=field_question(pack, field), rule_ids=rule_ids,
                     documents=document_types_for(pack, [field]), choices=pack.field(field).choices,
-                    upload_instead=bool(pending or deciding or later),
+                    upload_instead=bool(pending or deciding or later or checking),
                     waits_for=pending + [doc_type for doc_type in deciding or [] if doc_type not in pending])
 
 
 def learnable(pack: Pack, field: str) -> bool:
-    """A value the Twin can still get: a document gives it, or the user can be asked for it."""
+    """A value the Twin can still get: a document gives it, a to-do or an official step fills it, or the user can be
+    asked for it."""
     spec = pack.field(field)
-    return bool(document_types_for(pack, [field])) or (spec is not None and spec.ask != "never" and bool(spec.question))
+    if field in not_questions(pack) or document_types_for(pack, [field]):
+        return True
+    return spec is not None and spec.ask != "never" and bool(spec.question)
 
 
 def inputs_to_learn(pack: Pack, field: str, have: set[str]) -> bool:
@@ -431,13 +499,95 @@ def exemption_field(condition: Condition) -> str | None:
     return None
 
 
-def values_to_check(view: FactView) -> list[ValueToCheck]:
-    return [ValueToCheck(field=fact.field, value=str(fact.value), origin=ORIGIN_WORDS.get(fact.provenance, fact.provenance),
-                         fact_id=fact.fact_id) for fact in view.unconfirmed]
+def values_to_check(view: FactView, pack: Pack | None = None) -> list[ValueToCheck]:
+    """Values waiting for the user's yes: unsure readings, chat statements, and deductions of code (`implied`)."""
+    found = [ValueToCheck(field=fact.field, value=str(fact.value), origin=ORIGIN_WORDS.get(fact.provenance, fact.provenance),
+                          fact_id=fact.fact_id) for fact in view.unconfirmed]
+    for field, value in view.implied.items():
+        found.append(ValueToCheck(field=field, value=shown_text(value), origin=deduced_from(pack, field)))
+    return found
+
+
+def deduced_from(pack: Pack | None, field: str) -> str:
+    """'deduced from your latest entry date' (the fields the deduction reads)."""
+    spec = next((d for d in pack.procedure.derived if d.field == field), None) if pack is not None else None
+    if spec is None or not spec.args:
+        return ORIGIN_WORDS["deduced"]
+    names = [field_label(name) for name in spec.args if not name.strip().lstrip("-").isdigit()]
+    return "deduced from your " + " and ".join(names) if names else ORIGIN_WORDS["deduced"]
+
+
+def todo_done(pack: Pack, todo: Todo, values: dict) -> bool:
+    """One of the to-do's outcomes holds (the receipt is there, or no fee is due), with its input known."""
+    if todo.input and values.get(todo.input) is None:
+        return False
+    for option in todo.options:
+        if all(values.get(name) == coerce_fact(pack, name, raw) for name, raw in option.sets.items()):
+            return True
+    return any(all(values.get(name) is not None for name in option.sets) for option in todo.options)
+
+
+def open_todos(pack: Pack, values: dict, mine: list[RuleResult], current: StepState | None) -> list[TodoLine]:
+    """To-dos of the current step not done yet; a to-do of no step shows when a rule of this step needs it."""
+    needed = {name for result in mine if result.status == "unknown" for name in result.needed_fields}
+    needed |= {source for name in list(needed) for source in derived_sources(pack, name)}   # photo age <- photo date
+    found = []
+    for todo in pack.procedure.todos:
+        if todo_done(pack, todo, values):
+            continue
+        own_step = current is not None and todo.stage == current.stage_id
+        if own_step or (not todo.stage and needed & set(todo.fields())):
+            found.append(TodoLine(todo_id=todo.id, title=todo.title, detail=todo.detail, input=todo.input,
+                                  options=[option.label for option in todo.options], source_ids=todo.source_ids))
+    return found
+
+
+def office_checks(pack: Pack, mine: list[RuleResult]) -> list[Requirement]:
+    """Rules of this step only the office can settle (every field they wait for is published by it, never asked).
+
+    Before 2026-11-30 they stayed "unknown" for ever and the last step could never be ready; now the user is told to
+    check them (a published submission window), and they never block anything.
+    """
+    return [requirement(pack, result) for result in mine if result.status == "unknown" and result.needed_fields
+            and not any(learnable_value(pack, name) for name in result.needed_fields)]
+
+
+def upcoming_needs(pack: Pack, results: list[RuleResult], steps: list[StepState]) -> list[str]:
+    """What the next steps will need, in a few words each ("Physical file submission at IRO: 3 requirements")."""
+    lines = []
+    for step in steps:
+        if step.state == "later":
+            open_count = len(step.open_rules)
+            lines.append(f"{step.title}: " + (f"{open_count} requirement{'s' if open_count != 1 else ''} to prepare"
+                                              if open_count else "nothing missing so far"))
+    return lines
+
+
+def step_progress(steps: list[StepState]) -> tuple[int, int]:
+    """(requirements of the current step already fine, requirements of the step); every step done: (n, n)."""
+    current = current_step(steps)
+    if current is None:
+        total = sum(step.total for step in steps)
+        return total, total
+    return current.total - len(current.open_rules), current.total
+
+
+def journey_label(steps: list[StepState], pending: list) -> str | None:
+    """Where the user is on the official steps, or None for a procedure without steps."""
+    if not steps:
+        return None
+    current = current_step(steps)
+    if pending:
+        return "Waiting for your decision on what the assistant prepared"
+    if current is None:
+        return "Every official step is done"
+    by = f", by {current.deadline.strftime('%d %B %Y').lstrip('0')}" if current.deadline else ""
+    state = "ready to do it" if current.ready else "preparing it"
+    return f"Step {current.number} of {len(steps)}: {current.title} ({state}{by})"
 
 
 def where_label(problems: list, pending: list, questions: list, to_check: list, conflicts: dict) -> str:
-    """The user's position in one sentence."""
+    """The user's position in one sentence (a procedure without official steps)."""
     if pending:
         return "Waiting for your decision on actions the assistant prepared"
     if problems:
@@ -452,16 +602,18 @@ def where_label(problems: list, pending: list, questions: list, to_check: list, 
 def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[ProposedAction], view: FactView,
                    results: list[RuleResult]) -> Briefing:
     """The briefing of one procedure from the Twin's current state (pure: no store, no model)."""
+    steps = journey(pack, view.values, results)
+    focus = focus_rules(pack, steps)
     mine = user_results(pack, results)
-    today = now_results(pack, results)
+    today = now_results(pack, results, focus)
     counts = count_status(mine)
     rows = [DocumentLine(**row) for row in checklist_rows(pack, documents, view)]
     problems = [requirement(pack, r) for r in today if r.status == "fail" and r.severity == "blocking"]
     advice = [requirement(pack, r) for r in today if r.status == "fail" and r.severity != "blocking"]
-    waiting = {fact.field for fact in view.unconfirmed}
+    waiting = {fact.field for fact in view.unconfirmed} | set(view.implied)
     known = set(view.values) | set(view.conflicts)
-    questions = open_questions(pack, results, waiting, documents, known=known)
-    to_check = values_to_check(view)
+    questions = open_questions(pack, results, waiting, documents, known=known, focus=focus)
+    to_check = values_to_check(view, pack)
     conflicts = {field: [str(v) for v in values] for field, values in view.conflicts.items()}
     pending = [{"action_id": p.action_id, "title": p.title, "tool": p.tool} for p in proposals
                if p.status in OPEN_PROPOSALS and p.procedure_id == pack.id]
@@ -470,16 +622,20 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
     briefing = Briefing(
         procedure_id=pack.id, title=pack.procedure.title,
         unverified=pack.procedure.status == "unverified" or any(r.rule_status == "unverified" for r in mine),
-        where=where_label(problems, pending, questions, to_check, conflicts), checks_passed=counts["pass"],
-        checks_total=len(mine), documents_ready=sum(row.status == "complete" for row in rows if not row.optional),
+        where=journey_label(steps, pending) or where_label(problems, pending, questions, to_check, conflicts),
+        checks_passed=step_progress(steps)[0] if steps else counts["pass"],
+        checks_total=step_progress(steps)[1] if steps else len(mine),
+        documents_ready=sum(row.status == "complete" for row in rows if not row.optional),
         documents_total=sum(not row.optional for row in rows),
         documents=rows, sections=sections, problems=problems, advice=advice, questions=questions, to_check=to_check,
         conflicts=conflicts, pending=pending, steps=[], rule_status={r.rule_id: r.status for r in mine},
-        later=open_questions(pack, results, waiting, documents, "later", known),
+        later=open_questions(pack, results, waiting, documents, "later", known, focus),
         known=known_values(pack, view),
         computed=[name for name in view.derived if name in view.values and name not in HIDDEN_VALUES],
         provisional={name: shown_text(value) for name, value in provisional_values(pack, view, documents).items()
-                     if name not in HIDDEN_VALUES})
+                     if name not in HIDDEN_VALUES},
+        journey=steps, current=current_step(steps), todos=open_todos(pack, view.values, today, current_step(steps)),
+        checks=office_checks(pack, today), coming_up=upcoming_needs(pack, results, steps))
     briefing.steps = plan_steps(pack, briefing, wanted_fields(pack, today))
     return briefing
 
@@ -505,22 +661,39 @@ def shown_text(value) -> str:
 def plan_steps(pack: Pack, briefing: Briefing, missing: list[str] | None = None) -> list[Step]:
     """The ordered plan (see the module docstring). `missing`: what today's rules wait for (for the uploads)."""
     steps = [Step(kind="decide", title=f"Approve or deny: {item['title']}", ref=item["action_id"]) for item in briefing.pending]
-    steps += [Step(kind="fix", title=f"Fix: {p.description}", ref=p.rule_id, detail=_source_note(p)) for p in briefing.problems]
-    steps += [Step(kind="confirm", title=f"Check the {readable(v.field)}: {v.value} (from {v.origin})", ref=v.field)
-              for v in briefing.to_check]
+    steps += [Step(kind="fix", title=f"To solve: {p.description}", ref=p.rule_id, detail=_source_note(p))
+              for p in briefing.problems]
+    steps += [Step(kind="confirm", title=confirm_title(pack, v), ref=v.field) for v in briefing.to_check]
     steps += [Step(kind="confirm", title=f"Your documents disagree on the {readable(field)}: choose the right value", ref=field)
               for field in briefing.conflicts]
     steps += upload_steps(pack, briefing, missing)
+    steps += [Step(kind="todo", title=todo.title, ref=todo.todo_id, detail=todo.detail) for todo in briefing.todos]
     covered = {question.field for step in steps if step.kind == "upload" for question in briefing.questions
                if step.ref in question.documents}
     steps += [Step(kind="answer", title=q.question, ref=q.field) for q in briefing.questions
               if q.field not in covered and not q.upload_instead]
+    steps += [Step(kind="check", title=f"Check with the office: {c.description}", ref=c.rule_id, detail=_source_note(c))
+              for c in briefing.checks]
     steps += [Step(kind="improve", title=f"Recommended: {a.description}", ref=a.rule_id, detail=_source_note(a))
               for a in briefing.advice]
-    if not briefing.problems and not briefing.questions:
+    if briefing.current is not None:
+        steps.append(do_step(briefing.current))
+    elif not briefing.journey and not briefing.problems and not briefing.questions:
         steps += [Step(kind="try", title=f"Try '{stage.title}' in the sandbox, then do it at the official office",
                        ref=stage.id) for stage in pack.procedure.stages[:1]]
     return steps
+
+
+def confirm_title(pack: Pack, value: "ValueToCheck") -> str:
+    """'Check: is in turkiye = yes (deduced from your entry stamp)' / '... (from a document)'."""
+    origin = value.origin if value.origin.startswith("deduced") else f"from {value.origin}"
+    return f"Check: {readable(value.field)} = {display_value(pack, value.field, value.value)} ({origin})"
+
+
+def do_step(current: StepState) -> Step:
+    """The official step itself: do it (by its deadline), then say "I did it"."""
+    by = f"Do it by {current.deadline.isoformat()}. " if current.deadline else ""
+    return Step(kind="do", title=f"Do it: {current.title}", ref=current.stage_id, detail=(by + current.how).strip())
 
 
 def upload_steps(pack: Pack, briefing: Briefing, missing: list[str] | None = None) -> list[Step]:
@@ -533,10 +706,13 @@ def upload_steps(pack: Pack, briefing: Briefing, missing: list[str] | None = Non
     fields = missing if missing is not None else [question.field for question in briefing.questions]
     answered: dict[str, list[str]] = {}
     optional_only = optional_only_fields(pack)
+    done = done_stages(briefing.journey)
     for field in fields:
         for doc_type in document_types_for(pack, [field]):
             if pack.document(doc_type).optional and field not in optional_only:
                 continue      # a required document gives this field too: no need for the optional one
+            if pack.document(doc_type).after and pack.document(doc_type).after not in done:
+                continue      # a step still to do produces it (the form e-İkamet generates)
             if status.get(doc_type) in ("missing", "ambiguous") and field_label(field) not in answered.get(doc_type, []):
                 answered.setdefault(doc_type, []).append(field_label(field))
     ordered = sorted(answered, key=lambda doc_type: -len(answered[doc_type]))
@@ -557,7 +733,8 @@ def _source_note(requirement_: Requirement) -> str:
 
 
 # ------------------------------------------------------------- render --
-STEP_ICONS = {"decide": "🗳️", "fix": "❌", "confirm": "🔎", "upload": "📄", "answer": "✍️", "improve": "💡", "try": "🧪"}
+STEP_ICONS = {"decide": "🗳️", "fix": "❌", "confirm": "🔎", "upload": "📄", "todo": "☑️", "answer": "✍️",
+              "check": "🏢", "improve": "💡", "do": "🚶", "try": "🧪"}
 
 
 def briefing_markdown(briefing: Briefing, limit: int = 8) -> str:
@@ -598,6 +775,18 @@ def upload_first(briefing: Briefing) -> dict[str, list[str]]:
     return found
 
 
+def current_for_model(briefing: Briefing) -> dict:
+    """The current official step for the model: what it is, its deadline, how it is done, whether it is ready."""
+    current = briefing.current
+    if current is None:
+        return {}
+    data = {"step": current.title, "ref": current.stage_id, "how": current.how,
+            "ready": current.ready, "not_ready_is_not_a_block": "the user may do it anyway; say what is still open"}
+    if current.deadline:
+        data["deadline"] = current.deadline.isoformat()
+    return {key: value for key, value in data.items() if value not in ("", None)}
+
+
 def state_for_model(briefing: Briefing) -> dict:
     """The briefing as short data for the model's prompt, without empty parts.
 
@@ -627,6 +816,12 @@ def state_for_model(briefing: Briefing) -> dict:
         "conflicts": briefing.conflicts, "waiting_for_approval": [item["title"] for item in briefing.pending],
         "steps": [{"do": step.title + (f" ({step.detail})" if step.detail else ""), "kind": step.kind, "ref": step.ref}
                   for step in briefing.steps[:MODEL_STEPS]],
+        "journey": [f"{s.number}. {s.title}: {s.state}" + (f" (deadline {s.deadline.isoformat()})" if s.deadline else "")
+                    for s in briefing.journey],
+        "current_step": current_for_model(briefing),
+        "todos": [todo.title + (f" ({todo.detail})" if todo.detail else "") for todo in briefing.todos],
+        "office_checks": [check.description for check in briefing.checks],
+        "next_steps_need": briefing.coming_up,
     }
     if len(briefing.questions) > MODEL_QUESTIONS:
         data["more_questions"] = len(briefing.questions) - MODEL_QUESTIONS

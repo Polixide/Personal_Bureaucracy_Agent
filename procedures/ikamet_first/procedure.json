@@ -56,7 +56,8 @@
       "id": "eligibility",
       "title": "Eligibility and legal stay",
       "order": 1,
-      "delegate": true
+      "delegate": true,
+      "stage": "official_application"
     },
     {
       "id": "passport_photo",
@@ -74,20 +75,23 @@
       "id": "student_insurance",
       "title": "Student status and health insurance",
       "order": 4,
-      "delegate": true
+      "delegate": true,
+      "stage": "iro_preverification"
     },
     {
       "id": "address_declaration",
       "title": "Address, contact and declaration",
       "order": 5,
-      "delegate": true
+      "delegate": true,
+      "stage": "iro_preverification"
     },
     {
       "id": "iro_submission",
       "title": "IRO pre-verification and submission",
       "order": 6,
       "delegate": true,
-      "later": true
+      "later": true,
+      "stage": "iro_submission"
     },
     {
       "id": "guardrails",
@@ -107,6 +111,20 @@
         "R004",
         "R005",
         "R006"
+      ],
+      "done_when": [
+        "online_application_completed"
+      ],
+      "done_date": "application_date",
+      "on_done": {
+        "application_channel": "https://e-ikamet.goc.gov.tr/"
+      },
+      "deadline": "legal_stay_expiry_date",
+      "how": "Fill in the short-term residence permit application on e-ikamet.goc.gov.tr (the official site), then print the form it generates.",
+      "source_ids": [
+        "GOV_GENERAL_INFO",
+        "GOV_RESIDENCE_INFO",
+        "SAB_EXCHANGE_CURRENT"
       ]
     },
     {
@@ -115,6 +133,15 @@
       "requires": [
         "R005",
         "R007"
+      ],
+      "done_when": [
+        "fingerprint_step_completed",
+        "gi_number_present"
+      ],
+      "how": "Go to the fingerprint appointment the migration office gives you; afterwards your application form shows a GI number.",
+      "source_ids": [
+        "SAB_EXCHANGE_CURRENT",
+        "SAB_EXCHANGE_OVERVIEW"
       ]
     },
     {
@@ -122,6 +149,13 @@
       "title": "Send scans to IRO for pre-verification",
       "requires": [
         "R020"
+      ],
+      "done_when": [
+        "iro_preverification_confirmed"
+      ],
+      "how": "E-mail the scans of your documents to IRO and wait for their confirmation.",
+      "source_ids": [
+        "SAB_EXCHANGE_CURRENT"
       ]
     },
     {
@@ -132,6 +166,13 @@
         "R024",
         "R025",
         "R026"
+      ],
+      "done_when": [
+        "submitted_to_iro"
+      ],
+      "how": "Hand in your complete file at IRO inside the submission window IRO publishes.",
+      "source_ids": [
+        "SAB_EXCHANGE_CURRENT"
       ]
     }
   ],
@@ -405,7 +446,8 @@
     {
       "name": "application_date",
       "type": "date",
-      "question": "On which day do you plan to fill in the online application?"
+      "question": "On which day did you fill in the online application?",
+      "ask": "never"
     },
     {
       "name": "legal_stay_expiry_date",
@@ -514,6 +556,7 @@
       "name": "application_channel",
       "type": "str",
       "question": "Where will you fill in the application?",
+      "ask": "never",
       "choices": {
         "Online at e-ikamet.goc.gov.tr (the official site)": "https://e-ikamet.goc.gov.tr/",
         "Another way": "other"
@@ -601,6 +644,12 @@
       "name": "photo_age_months",
       "type": "int",
       "question": "How many months ago was your photo taken?"
+    },
+    {
+      "name": "photo_taken_date",
+      "type": "date",
+      "question": "When was your biometric photo taken?",
+      "ask": "never"
     },
     {
       "name": "missing_required_documents_count",
@@ -735,6 +784,7 @@
     {
       "doc_type": "ikamet_application_form",
       "description": "IKAMET / online residence-permit application form",
+      "after": "official_application",
       "extracts": [
         {
           "field": "holder_name",
@@ -758,6 +808,14 @@
         {
           "field": "requested_permit_end_date",
           "from_field": "requested_end_date"
+        },
+        {
+          "field": "turkey_phone",
+          "requires_confirmation": true
+        },
+        {
+          "field": "contact_email",
+          "requires_confirmation": true
         }
       ],
       "titles": [
@@ -1009,6 +1067,76 @@
     {
       "field": "current_date",
       "op": "today"
+    },
+    {
+      "field": "application_date",
+      "op": "today"
+    },
+    {
+      "field": "photo_age_months",
+      "op": "months_between",
+      "args": [
+        "photo_taken_date",
+        "current_date"
+      ]
+    },
+    {
+      "field": "is_in_turkiye",
+      "op": "true_if_all",
+      "args": [
+        "entry_stamp_present"
+      ],
+      "confirm": true
+    },
+    {
+      "field": "permit_type",
+      "op": "value_if_all",
+      "args": [
+        "exchange_student"
+      ],
+      "value": "short_term"
+    },
+    {
+      "field": "requested_start_date",
+      "op": "add_days",
+      "args": [
+        "program_start_date",
+        "0"
+      ],
+      "confirm": true
+    },
+    {
+      "field": "requested_end_date",
+      "op": "add_days",
+      "args": [
+        "program_end_date",
+        "0"
+      ],
+      "confirm": true
+    },
+    {
+      "field": "requested_permit_end_date",
+      "op": "add_days",
+      "args": [
+        "requested_end_date",
+        "0"
+      ]
+    },
+    {
+      "field": "insurance_exempt",
+      "op": "false_if_all",
+      "args": [
+        "insurance_end_date"
+      ]
+    },
+    {
+      "field": "insurance_evidence_type",
+      "op": "value_if_all",
+      "args": [
+        "insurance_policy_number"
+      ],
+      "value": "private_health_insurance",
+      "confirm": true
     },
     {
       "field": "planned_stay_months",
@@ -1638,6 +1766,163 @@
         "insurance_end": "insurance_end_date",
         "institution": "institution"
       }
+    }
+  ],
+  "todos": [
+    {
+      "id": "photo",
+      "title": "Get a biometric photo",
+      "detail": "ICAO standard, taken in the last 6 months: you upload it in the online form and bring prints. Any photo studio does it.",
+      "options": [
+        {
+          "label": "I have it",
+          "sets": {
+            "biometric_photo": true,
+            "icao_compliant": true
+          }
+        }
+      ],
+      "input": "photo_taken_date",
+      "stage": "official_application",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026",
+        "SAB_EXCHANGE_CURRENT"
+      ]
+    },
+    {
+      "id": "financial_means",
+      "title": "Declare that you have enough money for your stay",
+      "detail": "A statement in the online application form.",
+      "options": [
+        {
+          "label": "Done",
+          "sets": {
+            "financial_capacity_declared": true
+          }
+        }
+      ],
+      "stage": "official_application",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026"
+      ]
+    },
+    {
+      "id": "sign_form",
+      "title": "Print and sign the application form",
+      "detail": "The form e-İkamet generates after the online application.",
+      "options": [
+        {
+          "label": "Signed",
+          "sets": {
+            "application_form_signed": true
+          }
+        }
+      ],
+      "stage": "fingerprint",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026",
+        "SAB_EXCHANGE_CURRENT"
+      ]
+    },
+    {
+      "id": "card_fee",
+      "title": "Pay the residence-permit card fee and keep the receipt",
+      "detail": "The amount changes every year: check it on the official page before paying.",
+      "options": [
+        {
+          "label": "Paid, I have the receipt",
+          "sets": {
+            "fee_receipt_present": true
+          }
+        },
+        {
+          "label": "I don't have to pay it",
+          "sets": {
+            "fee_payment_required": false
+          }
+        }
+      ],
+      "stage": "iro_preverification",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026",
+        "SAB_EXCHANGE_CURRENT"
+      ]
+    },
+    {
+      "id": "visa_fee",
+      "title": "Ask IRO whether you must pay the single-entry visa fee",
+      "detail": "It applies only in some cases; if it applies to you, pay it and keep the receipt.",
+      "options": [
+        {
+          "label": "Not needed for me",
+          "sets": {
+            "single_entry_visa_fee_required": false
+          }
+        },
+        {
+          "label": "Paid, I have the receipt",
+          "sets": {
+            "single_entry_visa_fee_required": true,
+            "single_entry_visa_fee_receipt_present": true
+          }
+        }
+      ],
+      "stage": "iro_preverification",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026"
+      ]
+    },
+    {
+      "id": "insurance_check",
+      "title": "Check that your health insurance covers Türkiye for your whole stay",
+      "detail": "It must be a kind accepted for the residence permit, for example private health insurance valid in Türkiye, or SGK.",
+      "options": [
+        {
+          "label": "Yes, it does",
+          "sets": {
+            "insurance_valid_for_ikamet": true
+          }
+        }
+      ],
+      "stage": "iro_preverification",
+      "source_ids": [
+        "GOV_SHORT_TERM_FORM_2026",
+        "GOV_RESIDENCE_TYPES",
+        "SAB_EXCHANGE_OVERVIEW"
+      ]
+    },
+    {
+      "id": "declaration_signed",
+      "title": "Sign the declaration control document",
+      "options": [
+        {
+          "label": "Signed",
+          "sets": {
+            "declaration_control_document_signed": true
+          }
+        }
+      ],
+      "stage": "iro_preverification",
+      "source_ids": [
+        "SAB_EXCHANGE_CURRENT"
+      ]
+    },
+    {
+      "id": "scans_to_iro",
+      "title": "E-mail the scans of your documents to IRO",
+      "detail": "IRO checks them and confirms; then this step is done.",
+      "options": [
+        {
+          "label": "Sent",
+          "sets": {
+            "scans_sent_to_iro": true
+          }
+        }
+      ],
+      "stage": "iro_preverification",
+      "source_ids": [
+        "SAB_EXCHANGE_CURRENT"
+      ]
     }
   ]
 }

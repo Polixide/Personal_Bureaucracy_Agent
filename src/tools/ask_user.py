@@ -28,6 +28,5 @@ def run(args: AskUserInput, ctx: ToolContext) -> AskUserOutput:
 
 SPEC = ToolSpec(
     name="ask_user",
-    description="Ask the user one question and end this turn (for example when the goal is ambiguous or "
-                "information only the user knows is missing).",
+    description="Ask the user one question and end this turn (an ambiguous goal, or what only the user knows).",
     input_model=AskUserInput, output_model=AskUserOutput, fn=run, kind="ask", roles=("orchestrator",), ends_turn=True)

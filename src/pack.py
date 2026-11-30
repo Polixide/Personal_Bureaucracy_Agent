@@ -178,6 +178,8 @@ def validate_pack(pack: Pack) -> list[Issue]:
     issues += _check_sections(pack)
     issues += _check_cycles(pack)
     issues += _check_procedure_refs(pack)
+    issues += _check_journey(pack)
+    issues += _check_todos(pack)
     issues += _check_sources_text(pack)
     issues += _check_tables(pack)
     issues += _check_scenarios(pack)
@@ -322,6 +324,68 @@ def _check_procedure_refs(pack: Pack) -> list[Issue]:
         issues += check_condition(pack, condition, f"scope_conditions[{index}]")
     for form in procedure.forms:
         issues += _check_form(pack, form.form_id, form.template, list(form.fields.values()), form.stage_id)
+    return issues
+
+
+def _field_of_type(pack: Pack, name: str, wanted: str, item: str, role: str) -> list[Issue]:
+    """`name` is a field of the pack with type `wanted` (a done_when field is a yes/no, a deadline a date)."""
+    spec = pack.field(name)
+    if spec is None:
+        return [Issue(code="UNKNOWN_FIELD", message=f"{role} uses {name!r}", item=item)]
+    if spec.type != wanted:
+        return [Issue(code="WRONG_FIELD_TYPE", message=f"{role} {name!r} must be a {wanted} field", item=item)]
+    return []
+
+
+def _values_fit(pack: Pack, values: dict, item: str, role: str) -> list[Issue]:
+    """Every value written in the pack (a to-do's, a step's on_done) is valid for its field."""
+    issues = []
+    for name, raw in values.items():
+        try:
+            coerce_fact(pack, name, raw)
+        except ValueError as error:
+            issues.append(Issue(code="BAD_VALUE", message=f"{role} {name!r}: {error}", item=item))
+    return issues
+
+
+def _known_sources(pack: Pack, source_ids: list[str], item: str) -> list[Issue]:
+    return [Issue(code="UNKNOWN_SOURCE", message=source_id, item=item)
+            for source_id in source_ids if pack.source(source_id) is None]
+
+
+def _check_journey(pack: Pack) -> list[Issue]:
+    """Steps: their done_when / done_date / deadline fields, on_done values and sources; sections point at steps."""
+    issues: list[Issue] = []
+    for stage in pack.procedure.stages:
+        issues += [issue for name in stage.done_when for issue in _field_of_type(pack, name, "bool", stage.id, "done_when")]
+        for name, role in ((stage.done_date, "done_date"), (stage.deadline, "deadline")):
+            issues += _field_of_type(pack, name, "date", stage.id, role) if name else []
+        issues += _values_fit(pack, stage.on_done, stage.id, "on_done")
+        issues += _known_sources(pack, stage.source_ids, stage.id)
+    for section in pack.procedure.sections:
+        if section.stage and pack.stage(section.stage) is None:
+            issues.append(Issue(code="UNKNOWN_STAGE", message=section.stage, item=section.id))
+    for document in pack.procedure.documents:
+        if document.after and pack.stage(document.after) is None:
+            issues.append(Issue(code="UNKNOWN_STAGE", message=document.after, item=document.doc_type))
+    for derived in pack.procedure.derived:
+        if derived.op == "value_if_all":
+            issues += _values_fit(pack, {derived.field: derived.value}, derived.field, "value")
+    return issues
+
+
+def _check_todos(pack: Pack) -> list[Issue]:
+    """To-dos: unique ids, values that fit their fields, a known input field, step and sources."""
+    issues = [Issue(code="DUPLICATE_TODO", message="to-do id used twice", item=todo_id)
+              for todo_id in _duplicates([todo.id for todo in pack.procedure.todos])]
+    for todo in pack.procedure.todos:
+        for option in todo.options:
+            issues += _values_fit(pack, option.sets, todo.id, f"option {option.label!r} sets")
+        if todo.input and pack.field(todo.input) is None:
+            issues.append(Issue(code="UNKNOWN_FIELD", message=f"input {todo.input!r}", item=todo.id))
+        if todo.stage and pack.stage(todo.stage) is None:
+            issues.append(Issue(code="UNKNOWN_STAGE", message=todo.stage, item=todo.id))
+        issues += _known_sources(pack, todo.source_ids, todo.id)
     return issues
 
 

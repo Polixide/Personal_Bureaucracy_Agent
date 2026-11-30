@@ -22,9 +22,11 @@ from src.llm import Backend, ask_structured
 
 PLANNER_SYSTEM = """You plan the next steps of a person going through a bureaucratic procedure.
 CANDIDATES are the steps code found in the person's case (each has an id). STATE is where the person is.
-Choose up to {limit} candidates, in the order the person should do them now: what unblocks the most first
-(for example a document that answers several questions before asking them one by one), approvals the person is
-waiting for, then problems that block the application. For each, write:
+Choose up to {limit} candidates, in the order the person should do them now. STATE.current_step is the official
+step the person is preparing (with its deadline). Put first what helps the most: approvals the person is waiting for,
+values to confirm with one click, a document that answers several things at once, then what to prepare (kind "todo")
+and problems to solve; the official step itself (kind "do") goes first when its deadline is close or nothing else is
+needed. Nothing is a gate: never say the person cannot go on. For each, write:
 - why: one short sentence explaining why this step comes now;
 - say: what you would say to the person to start this step, warm and concrete (max 2 short sentences).
 Also write a one-sentence summary of where the person is. Write to the person as "you". Use only the ids given.

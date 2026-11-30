@@ -22,11 +22,10 @@
     {"id": "guardrails", "title": "Authority", "order": 5, "delegate": false}
   ],
   "stages": [
-    {"id": "extension_application", "title": "Online e-İkamet extension application",
-     "requires": ["EXT001", "EXT002", "EXT003", "EXT004", "EXT005", "EXT006", "EXT007"]}
+    {"id": "extension_application", "title": "Online extension application (e-İkamet)", "requires": ["EXT001", "EXT002", "EXT003", "EXT004", "EXT005", "EXT006", "EXT007"], "done_when": ["extension_applied"], "done_date": "application_date", "on_done": {"application_channel": "https://e-ikamet.goc.gov.tr/"}, "deadline": "current_permit_expiry_date", "how": "Apply for the extension on e-ikamet.goc.gov.tr (the official site) before your current permit expires, then print and sign the form it generates.", "source_ids": ["SAB_EXCHANGE_CURRENT", "GOV_GENERAL_INFO"]}
   ],
   "fields": [
-    {"name": "application_date", "type": "date", "question": "On which date do you plan to apply for the extension?"},
+    {"name": "application_date", "type": "date", "ask": "never", "question": "On which date do you plan to apply for the extension?"},
     {"name": "current_permit_expiry_date", "type": "date", "question": "When does your current residence permit card expire?"},
     {"name": "residence_permit_card_present", "type": "bool", "question": "Do you have a copy of your current residence permit card?"},
     {"name": "exchange_student", "type": "bool", "question": "Are you still an exchange student for the extension period?"},
@@ -34,15 +33,16 @@
     {"name": "latest_permit_end_for_passport", "type": "date", "question": "", "ask": "never"},
     {"name": "requested_permit_end_date", "type": "date", "question": "Until which date do you need the extended permit?"},
     {"name": "insurance_end_date", "type": "date", "question": "When does your health insurance coverage end?"},
-    {"name": "application_form_signed", "type": "bool", "question": "Have you signed the extension application form?"},
-    {"name": "application_channel", "type": "str", "question": "Which channel will you use for the online application?"},
+    {"name": "application_form_signed", "type": "bool", "ask": "never", "question": "Have you signed the extension application form?"},
+    {"name": "application_channel", "type": "str", "ask": "never", "question": "Which channel will you use for the online application?"},
     {"name": "approval_status", "type": "str", "question": ""},
     {"name": "holder_name", "type": "str", "question": "What is your full name as written in your passport?"},
     {"name": "passport_or_foreign_id", "type": "str", "question": "What is your passport or foreigner id number?"},
     {"name": "student_id", "type": "str", "question": "What is your student id?"},
     {"name": "institution", "type": "str", "question": "Which university hosts you?",
      "aliases": {"sabanci university": "Sabancı University", "sabancı university": "Sabancı University"}},
-    {"name": "current_date", "type": "date", "question": ""}
+    {"name": "current_date", "type": "date", "question": ""},
+    {"name": "extension_applied", "type": "bool", "question": "Have you made the extension application on e-İkamet?", "ask": "later"}
   ],
   "documents": [
     {"doc_type": "residence_permit_card", "description": "Current residence permit card (both sides)",
@@ -72,6 +72,7 @@
   ],
   "derived": [
     {"field": "current_date", "op": "today"},
+    {"field": "application_date", "op": "today"},
     {"field": "residence_permit_card_present", "op": "document_complete", "doc_type": "residence_permit_card",
      "required": ["holder_name", "valid_until"]},
     {"field": "latest_permit_end_for_passport", "op": "add_days", "args": ["passport_expiry_date", "-60"]}
@@ -80,5 +81,8 @@
     {"role": "IRO", "name": "Sabancı University International Relations Office", "email": "irolegal@sabanciuniv.edu"},
     {"role": "Migration Management", "name": "Presidency of Migration Management (e-İkamet)", "email": null}
   ],
-  "forms": []
+  "forms": [],
+  "todos": [
+    {"id": "sign_form", "title": "Print and sign the extension application form", "detail": "The form e-İkamet generates after the online application.", "options": [{"label": "Signed", "sets": {"application_form_signed": true}}], "stage": "extension_application", "source_ids": ["SAB_EXCHANGE_CURRENT"]}
+  ]
 }

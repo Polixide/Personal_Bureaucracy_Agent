@@ -80,6 +80,9 @@ class DocumentSpec(StrictModel):
     # Needed only in some cases (the description says when, e.g. a utility bill with a title deed): not counted in
     # the documents to collect, and suggested only when a rule waits for nothing but what it gives.
     optional: bool = False
+    # The official step (stages[].id) that produces this document (the form e-İkamet generates): it is asked for only
+    # once that step is done, never before it can exist.
+    after: str = ""
 
     @field_validator("extracts", mode="before")
     @classmethod
@@ -101,13 +104,56 @@ class Section(StrictModel):
     order: int = 0
     delegate: bool = True
     later: bool = False
+    stage: str = ""          # the official step (stages[].id) its rules prepare; "" = every step
 
 
 class Stage(StrictModel):
-    """An official step (e.g. submission). The sandbox accepts it only if `requires` all pass."""
+    """An official step the user does outside (an online application, an appointment, a submission).
+
+    requires   rules that should pass first. The sandbox tries them; they never stop the user ("ready" or not);
+    done_when  yes/no fields that say the step really happened: the user presses "I did it" and they become true;
+    done_date  a date field set to the day the user says the step was done (the application date);
+    on_done    other values the step itself shows ("I applied online" = the official channel was used);
+    deadline   a date field shown as "do it by" while the step is ahead (the end of the legal stay);
+    how        where and how the step is done, in one or two sentences for the user; `source_ids` back it.
+    A step without done_when counts as done when its rules pass (packs written before 2026-11-30).
+    """
     id: str
     title: str
     requires: list[str] = Field(default_factory=list)
+    done_when: list[str] = Field(default_factory=list)
+    done_date: str = ""
+    on_done: dict[str, Any] = Field(default_factory=dict)
+    deadline: str = ""
+    how: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class TodoOption(StrictModel):
+    """One answer of a to-do ("Paid, I have the receipt"): the values it records as the user's confirmed facts."""
+    label: str
+    sets: dict[str, Any]
+
+
+class Todo(StrictModel):
+    """Something the user prepares or does, shown as a to-do instead of a yes/no question.
+
+    "Have you signed the form?" becomes "Sign the printed application form" with a button. `options` are the possible
+    outcomes (the first is the usual one); `input` is a field asked in the same card (when the photo was taken);
+    `stage` is the official step it prepares (shown with that step only).
+    """
+    id: str
+    title: str
+    detail: str = ""
+    options: list[TodoOption] = Field(min_length=1)
+    input: str = ""
+    stage: str = ""
+    source_ids: list[str] = Field(default_factory=list)
+
+    def fields(self) -> list[str]:
+        """Every field this to-do can fill."""
+        names = [name for option in self.options for name in option.sets]
+        return list(dict.fromkeys(names + ([self.input] if self.input else [])))
 
 
 class DerivedField(StrictModel):
@@ -121,16 +167,23 @@ class DerivedField(StrictModel):
     ("-60"): a deadline such as entry date + visa-free days, or passport expiry - 60 days.
     lookup(key_field) with `table`: the value of the pack table row whose key or alias equals the field's value
     (case, accents and punctuation ignored); unknown when no row matches.
+    value_if_all(fields...) with `value`: that value once every field is known and true (an exchange student asks
+    for the short-term permit).
     An explicit value of the field (a document, an answer) always wins over the derivation.
+
+    `confirm`: the result is a deduction, not a computation ("you are in Türkiye: your entry stamp says so"). It is
+    shown to the user as a value to check and counts only once the user confirms it (one click).
     """
     field: str
     op: Literal["months_between", "true_if_all", "false_if_all", "document_complete", "today", "missing_documents",
-                "documents_complete", "add_days", "lookup"]
+                "documents_complete", "add_days", "lookup", "value_if_all"]
     args: list[str] = Field(default_factory=list)
     doc_type: str = ""
     required: list[str] = Field(default_factory=list)
     doc_types: list[str] = Field(default_factory=list)
     table: str = ""
+    value: Any = None
+    confirm: bool = False
 
 
 class TableEntry(StrictModel):
@@ -260,6 +313,7 @@ class Procedure(StrictModel):
     tables: dict[str, list[TableEntry]] = Field(default_factory=dict)   # data for derived "lookup" fields
     contacts: list[Contact] = Field(default_factory=list)
     forms: list[FormSpec] = Field(default_factory=list)
+    todos: list[Todo] = Field(default_factory=list)
 
 
 class Pack(BaseModel):
@@ -296,6 +350,14 @@ class Pack(BaseModel):
     def document(self, doc_type: str) -> DocumentSpec | None:
         """The document spec for `doc_type`, or None."""
         return next((d for d in self.procedure.documents if d.doc_type == doc_type), None)
+
+    def todo(self, todo_id: str) -> Todo | None:
+        """The to-do called `todo_id`, or None."""
+        return next((t for t in self.procedure.todos if t.id == todo_id), None)
+
+    def todo_fields(self) -> set[str]:
+        """Fields a to-do fills: they are never asked as questions."""
+        return {name for todo in self.procedure.todos for name in todo.fields()}
 
     def rules_in_section(self, section_id: str) -> list[Rule]:
         """Rules of one section, in file order."""

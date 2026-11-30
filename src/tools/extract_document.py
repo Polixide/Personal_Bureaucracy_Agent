@@ -48,7 +48,7 @@ class ExtractDocumentInput(BaseModel):
     expected_type: str | None = Field(default=None, json_schema_extra={"app_only": True},
                                       description="The document the user was asked for: used only when the file "
                                                   "itself shows no document of the procedure")
-    pages: list[int] | None = Field(default=None, description="Only these pages of the file (one part of a split file)")
+    pages: list[int] | None = Field(default=None, description="Only these pages")
 
 
 class ExtractedFactRow(BaseModel):

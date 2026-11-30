@@ -2,7 +2,8 @@
 
 real -> twin : upload + extraction, user confirmation, an outcome reported later
 twin         : agent run (scripted model) proposes artifacts and tries the stage in the sandbox
-twin -> real : only approved proposals become files in the outbox; a refused simulation blocks one
+twin -> real : only approved proposals become files in the outbox; a refused simulation is reported with the
+               approval (since 2026-11-30 it no longer blocks it: no blocking rules)
 """
 from datetime import date
 
@@ -54,9 +55,10 @@ def test_documents_in_artifacts_out_and_outcomes_back_in(store, tmp_path, monkey
     calendar_id, email_id = result.proposals
     outbox = tmp_path / "outbox"
 
-    # twin -> real: the calendar file may leave; the stage-bound e-mail is blocked by the failed simulation
+    # twin -> real: the calendar file may leave; the stage-bound e-mail says what the refused simulation found
     assert approve_action(store, PACKS, USER, calendar_id, TODAY, outbox).status == "executed"
-    assert approve_action(store, PACKS, USER, email_id, TODAY, outbox).status == "blocked"
+    approved = approve_action(store, PACKS, USER, email_id, TODAY, outbox)
+    assert approved.status == "executed" and "simulation" in approved.message
 
     # real -> twin: the user reports the outcome; the sandbox now accepts and the e-mail can be approved
     service.record_outcome(store, PACK, USER, "portal_checked", "I opened the official e-İkamet portal",

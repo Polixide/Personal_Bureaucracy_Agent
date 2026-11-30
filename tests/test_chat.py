@@ -36,9 +36,11 @@ def test_briefing_puts_blocking_problems_before_questions(store):
     seed(store, PASSPORT_TOO_SHORT)
     briefing = briefing_for(store)
     kinds = [step.kind for step in briefing.steps]
-    assert briefing.where == "Some requirements are not met yet"
+    # since 2026-11-30 the label is the official step (nothing is a gate): problems still come first in the plan
+    assert briefing.where.startswith("Step 1 of 4: Online e-İkamet application")
     assert kinds[0] == "fix" and briefing.steps[0].ref == "R006"
-    assert kinds.index("fix") < kinds.index("upload") < kinds.index("answer")
+    assert kinds.index("fix") < kinds.index("upload") < kinds.index("do")
+    assert "answer" not in kinds or kinds.index("upload") < kinds.index("answer")
     assert len({step.ref for step in briefing.steps if step.kind == "answer"}) == kinds.count("answer")
 
 

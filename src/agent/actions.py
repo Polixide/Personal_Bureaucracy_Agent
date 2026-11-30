@@ -54,6 +54,7 @@ def reminder_suggestions(pack: Pack, view: FactView, today: date) -> list[Sugges
     not an event to remember; a computed deadline the user may also state (the end of the legal stay) is.
     """
     internal = {spec.field for spec in pack.procedure.derived if not (pack.field(spec.field) and pack.field(spec.field).question)}
+    internal |= {spec.field for spec in pack.procedure.derived if spec.op == "today"}   # "today until stated": no event
     upcoming = sorted((value, field.name) for field in pack.procedure.fields
                       if field.type == "date" and field.name not in SKIPPED_DATES and field.name not in internal
                       for value in [view.values.get(field.name)] if isinstance(value, date) and value >= today)

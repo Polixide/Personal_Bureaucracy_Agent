@@ -1,9 +1,13 @@
 """Approval flow: the only path from the Twin to the real world.
 
-approve_action: check owner and status -> promotion gate (accepted simulation on current facts, for
+approve_action: check owner and status -> promotion check (an accepted simulation on the current facts, for
 stage-bound actions) -> write the artifact to the user's local outbox -> mark executed -> log a
 twin_to_real event. "Executed" means a FILE was written for the user; nothing is ever sent, booked,
 paid or submitted by the agent.
+
+Since 2026-11-30 the promotion check advises instead of blocking (the user asked for no blocking rules): when the
+sandbox has not accepted the step on the current facts, the artifact is still written after the user's approval,
+and the result and the event say what the sandbox found, so the user decides with that knowledge.
 """
 import re
 from datetime import date
@@ -75,18 +79,15 @@ def approve_action(store: TwinStore, packs: dict[str, Pack], user_id: str, actio
     if proposal.status not in APPROVABLE:
         return ApprovalResult(action_id=action_id, status=proposal.status, message=f"Already {proposal.status}")
     pack = packs[proposal.procedure_id]
-    allowed, reason = promotion_check(store, pack, user_id, today, proposal.requires_stage)
-    if not allowed:
-        store.decide_proposal(action_id, "blocked", note=reason)
-        store.add_event(Event(user_id=user_id, procedure_id=pack.id, kind="approval_blocked", direction="internal",
-                              payload={"action_id": action_id, "reason": reason}))
-        return ApprovalResult(action_id=action_id, status="blocked", message=reason)
+    accepted, reason = promotion_check(store, pack, user_id, today, proposal.requires_stage)
+    warning = "" if accepted else f" Note from the sandbox: {reason}"
     path = write_artifact(proposal, pack, user_outbox(outbox_dir, user_id))
     with store.transaction():
-        store.decide_proposal(action_id, "executed", artifact_path=str(path), note=EXECUTED_NOTE)
+        store.decide_proposal(action_id, "executed", artifact_path=str(path), note=EXECUTED_NOTE + warning)
         store.add_event(Event(user_id=user_id, procedure_id=pack.id, kind="artifact_created", direction="twin_to_real",
-                              payload={"action_id": action_id, "tool": proposal.tool, "file": path.name}))
-    return ApprovalResult(action_id=action_id, status="executed", artifact_path=str(path), message=EXECUTED_NOTE)
+                              payload={"action_id": action_id, "tool": proposal.tool, "file": path.name,
+                                       "sandbox_accepted": accepted, "sandbox_note": "" if accepted else reason}))
+    return ApprovalResult(action_id=action_id, status="executed", artifact_path=str(path), message=EXECUTED_NOTE + warning)
 
 
 def deny_action(store: TwinStore, user_id: str, action_id: str) -> ApprovalResult:

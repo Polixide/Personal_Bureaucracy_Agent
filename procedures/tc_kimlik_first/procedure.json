@@ -26,9 +26,7 @@
     {"id": "guardrails", "title": "Authority", "order": 5, "delegate": false}
   ],
   "stages": [
-    {"id": "card_application", "title": "ID card application at the population directorate (nüfus müdürlüğü)",
-     "requires": ["TCF001", "TCF002", "TCF003", "TCF004", "TCF005", "TCF006", "TCF007", "TCF008", "TCF009",
-                  "TCF010", "TCF011", "TCF012"]}
+    {"id": "card_application", "title": "ID card application at the population directorate (nüfus müdürlüğü)", "requires": ["TCF001", "TCF002", "TCF003", "TCF004", "TCF005", "TCF006", "TCF007", "TCF008", "TCF009", "TCF010", "TCF011", "TCF012"], "done_when": ["applied_at_office"], "done_date": "application_date", "how": "Book an appointment (randevu.nvi.gov.tr, Alo 199, e-Devlet or NVİ Mobil) and go to the population directorate with your documents and the fee receipt.", "source_ids": ["NVI_APPOINTMENT_FAQ", "NVI_TCKK_PROCEDURES"]}
   ],
   "fields": [
     {"name": "is_turkish_citizen", "type": "bool", "question": "Is the future card holder a Turkish citizen?"},
@@ -46,21 +44,22 @@
     {"name": "registered_in_family_register", "type": "bool", "question": "Is the acquired citizenship already registered in the family register (aile kütüğü)?"},
     {"name": "residence_address_registered", "type": "bool", "question": "Is your residence address registered in the address register (MERNİS adres kaydı)?"},
     {"name": "citizenship_announcement_present", "type": "bool", "question": "Do you have the official announcement (duyuru belgesi) that you acquired Turkish citizenship?"},
-    {"name": "photo_id_present", "type": "bool", "question": "Will the card holder bring a valid identity document with a photo (nüfus cüzdanı, passport, driving licence...)?"},
+    {"name": "photo_id_present", "type": "bool", "ask": "never", "question": "Will the card holder bring a valid identity document with a photo (nüfus cüzdanı, passport, driving licence...)?"},
     {"name": "relative_statement_available", "type": "bool", "question": "If there is no photo ID: can a parent, spouse, adult sibling or adult child come to confirm the identity?"},
-    {"name": "nufus_cuzdani_present", "type": "bool", "question": "Will you bring the old nüfus cüzdanı that the card replaces?"},
-    {"name": "photo_date", "type": "date", "question": "When was the biometric photo taken?"},
+    {"name": "nufus_cuzdani_present", "type": "bool", "ask": "never", "question": "Will you bring the old nüfus cüzdanı that the card replaces?"},
+    {"name": "photo_date", "type": "date", "ask": "never", "question": "When was the biometric photo taken?"},
     {"name": "photo_age_months", "type": "int", "question": ""},
     {"name": "travel_document_use", "type": "bool", "question": "Will the card be used as a travel document?"},
-    {"name": "applies_in_person", "type": "bool", "question": "Will the card holder go to the office in person?"},
-    {"name": "legal_representative_applies", "type": "bool", "question": "For a child under 15: will a parent, guardian or another allowed relative make the application?"},
+    {"name": "applies_in_person", "type": "bool", "ask": "never", "question": "Will the card holder go to the office in person?"},
+    {"name": "legal_representative_applies", "type": "bool", "ask": "never", "question": "For a child under 15: will a parent, guardian or another allowed relative make the application?"},
     {"name": "birth_notified_within_legal_period", "type": "bool", "question": "Was the birth notified within the legal period (30 days in Türkiye)?"},
     {"name": "fee_payment_date", "type": "date", "question": "On which date did you pay the card fee (değerli kâğıt bedeli)?"},
-    {"name": "fee_is_current_year_rate", "type": "bool", "question": "Is the amount you paid the fee published for the year of your application?"},
-    {"name": "appointment_booked", "type": "bool", "question": "Do you have an appointment (randevu.nvi.gov.tr, Alo 199, e-Devlet, NVİ Mobil or Nüfusmatik)?"},
+    {"name": "fee_is_current_year_rate", "type": "bool", "ask": "never", "question": "Is the amount you paid the fee published for the year of your application?"},
+    {"name": "appointment_booked", "type": "bool", "ask": "never", "question": "Do you have an appointment (randevu.nvi.gov.tr, Alo 199, e-Devlet, NVİ Mobil or Nüfusmatik)?"},
     {"name": "card_issuance_status", "type": "str", "question": ""},
     {"name": "holder_name", "type": "str", "question": "What is the full name of the future card holder?"},
-    {"name": "current_date", "type": "date", "question": ""}
+    {"name": "current_date", "type": "date", "question": ""},
+    {"name": "applied_at_office", "type": "bool", "question": "Have you applied at the population directorate?", "ask": "later"}
   ],
   "documents": [
     {"doc_type": "nufus_cuzdani", "description": "Old paper identity card (nüfus cüzdanı)",
@@ -88,5 +87,14 @@
     {"role": "NVİ call centre", "name": "Alo 199 (Nüfus ve Vatandaşlık İşleri)", "email": null},
     {"role": "Population directorate", "name": "District population directorate (ilçe nüfus müdürlüğü)", "email": null}
   ],
-  "forms": []
+  "forms": [],
+  "todos": [
+    {"id": "photo", "title": "Get a biometric photo", "detail": "Taken in the last 6 months (needed from age 15, or when the card is used for travel).", "options": [{"label": "I have it", "sets": {}}], "input": "photo_date", "source_ids": ["NVI_TCKK_PROCEDURES"]},
+    {"id": "fee", "title": "Pay the card fee before your appointment", "detail": "Pay the amount published for this year, then keep the receipt.", "options": [{"label": "Paid", "sets": {"fee_is_current_year_rate": true}}], "input": "fee_payment_date", "stage": "card_application", "source_ids": ["NVI_APPOINTMENT_FAQ", "NVI_TCKK_FAQ"]},
+    {"id": "appointment", "title": "Book an appointment", "detail": "On randevu.nvi.gov.tr, Alo 199, e-Devlet, NVİ Mobil or a Nüfusmatik.", "options": [{"label": "Booked", "sets": {"appointment_booked": true}}], "input": "application_date", "stage": "card_application", "source_ids": ["NVI_APPOINTMENT_FAQ", "NVI_TCKK_PROCEDURES"]},
+    {"id": "photo_id", "title": "Bring a valid identity document with a photo", "detail": "A passport, a driving licence or another official photo ID.", "options": [{"label": "I'll bring it", "sets": {"photo_id_present": true}}]},
+    {"id": "in_person", "title": "The card holder goes to the office in person", "options": [{"label": "OK", "sets": {"applies_in_person": true}}], "source_ids": ["NVI_TCKK_FAQ"]},
+    {"id": "representative", "title": "A parent or guardian makes the application for the child", "options": [{"label": "OK", "sets": {"legal_representative_applies": true}}], "source_ids": ["NVI_TCKK_FAQ"]},
+    {"id": "nufus_cuzdani", "title": "Bring the old nüfus cüzdanı that the card replaces", "options": [{"label": "I'll bring it", "sets": {"nufus_cuzdani_present": true}}], "source_ids": ["NVI_APPOINTMENT_FAQ"]}
+  ]
 }

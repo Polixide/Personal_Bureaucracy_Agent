@@ -172,16 +172,24 @@ def test_other_users_cannot_approve(ctx):
         approve_action(ctx.store, PACKS, "someone_else", action_id, TODAY, ctx.outbox_dir)
 
 
-def test_stage_bound_action_needs_an_accepted_simulation_on_current_facts(ctx):
+def draft_for_stage(ctx) -> str:
+    return call(ctx, "draft_email", {"to_role": "IRO", "subject": "Starting my application",
+                                     "body": "Dear IRO, I am about to start my online application.",
+                                     "stage_id": "official_application"}).output["action_id"]
+
+
+def test_a_stage_bound_action_says_what_the_sandbox_found_but_is_never_blocked(ctx):
+    """Since 2026-11-30 (no blocking rules) the promotion check advises: the approved file is written, with the
+    sandbox's note when no accepted simulation on the current facts exists."""
     seed(ctx, APPLICATION_READY)
-    action_id = call(ctx, "draft_email", {"to_role": "IRO", "subject": "Starting my application",
-                                          "body": "Dear IRO, I am about to start my online application.",
-                                          "stage_id": "official_application"}).output["action_id"]
-    blocked = approve(ctx, action_id)
-    assert blocked.status == "blocked" and "simulate_submission" in blocked.message
+    first = approve(ctx, draft_for_stage(ctx))
+    assert first.status == "executed" and "simulate_submission" in first.message
     call(ctx, "simulate_submission", {"stage_id": "official_application"})
     service.record_app_value(ctx.store, PACK, USER, "application_date", "2026-11-12")
-    assert "Facts changed" in approve(ctx, action_id).message
+    assert "Facts changed" in approve(ctx, draft_for_stage(ctx)).message
     call(ctx, "simulate_submission", {"stage_id": "official_application"})
-    executed = approve(ctx, action_id)
-    assert executed.status == "executed" and "NOT sent" in open(executed.artifact_path, encoding="utf-8").read()
+    executed = approve(ctx, draft_for_stage(ctx))
+    assert executed.status == "executed" and "sandbox" not in executed.message
+    assert "NOT sent" in open(executed.artifact_path, encoding="utf-8").read()
+    events = [e.payload for e in ctx.store.list_events(USER, kind="artifact_created")]
+    assert sorted(payload["sandbox_accepted"] for payload in events) == [False, False, True]

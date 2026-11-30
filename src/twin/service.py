@@ -145,6 +145,52 @@ def record_rule_update(store: TwinStore, user_id: str, procedure_id: str, rule_i
         return store.invalidate_episodes(rule_id)
 
 
+def report_values(store: TwinStore, pack: Pack, user_id: str, kind: str, description: str,
+                  values: dict[str, Any]) -> list[Fact]:
+    """Real -> twin: something the user did, told with one click ("I did it", a to-do ticked).
+
+    One event records what happened; the values are the user's own answers (source: the app), so pressing "Not done
+    yet" later replaces them instead of making two sources disagree. Every value is checked before anything is written.
+    """
+    typed = {name: coerce_fact(pack, name, raw) for name, raw in values.items()}
+    with store.transaction():
+        store.add_event(Event(user_id=user_id, procedure_id=pack.id, kind="outcome", direction="real_to_twin",
+                              payload={"kind": kind, "description": description,
+                                       "fields": {name: str(value) for name, value in typed.items()}}))
+    return [record_statement(store, pack, user_id, name, raw, confirmed=True, source_ref=APP_REF, note=description)
+            for name, raw in values.items()]
+
+
+def mark_stage_done(store: TwinStore, pack: Pack, user_id: str, stage_id: str, day: date) -> list[Fact]:
+    """The user did an official step: its done_when fields become true, its done_date is `day`, its on_done values hold."""
+    stage = pack.stage(stage_id)
+    if stage is None:
+        raise ValueError(f"Unknown step {stage_id!r}")
+    values: dict[str, Any] = {name: True for name in stage.done_when} | dict(stage.on_done)
+    if stage.done_date:
+        values[stage.done_date] = day.isoformat()
+    return report_values(store, pack, user_id, "stage_done", f"Done: {stage.title}", values)
+
+
+def undo_stage(store: TwinStore, pack: Pack, user_id: str, stage_id: str) -> list[Fact]:
+    """The user pressed "I did it" by mistake: the step is not done yet."""
+    stage = pack.stage(stage_id)
+    if stage is None:
+        raise ValueError(f"Unknown step {stage_id!r}")
+    return report_values(store, pack, user_id, "stage_undone", f"Not done yet: {stage.title}",
+                         {name: False for name in stage.done_when})
+
+
+def record_todo(store: TwinStore, pack: Pack, user_id: str, todo_id: str, option: int,
+                extra: dict[str, Any] | None = None) -> list[Fact]:
+    """The user ticked a to-do with one of its options (and filled its input, if any)."""
+    todo = pack.todo(todo_id)
+    if todo is None or not 0 <= option < len(todo.options):
+        raise ValueError(f"Unknown to-do {todo_id!r} or option {option}")
+    chosen = todo.options[option]
+    return report_values(store, pack, user_id, "todo", f"{todo.title}: {chosen.label}", {**chosen.sets, **(extra or {})})
+
+
 def record_app_value(store: TwinStore, pack: Pack, user_id: str, field: str, raw: Any) -> Fact:
     """A value the user typed in the app form: explicit, so it is confirmed."""
     return record_statement(store, pack, user_id, field, raw, confirmed=True, source_ref=APP_REF,

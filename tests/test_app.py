@@ -388,26 +388,26 @@ def test_every_view_of_every_procedure_renders(page_env, procedure_id):
         assert not page.exception, (procedure_id, view, page.exception)
 
 
-SKIP_LABELS = ("I don't have it yet", "I don't know yet", "Skip for now")
+SKIP_LABELS = ("I don't have it yet", "I don't know yet", "Skip for now", "Later")
 
 
 def test_the_now_box_asks_one_thing_at_a_time_and_a_click_answers_it(page_env):
     seed(page_env)
     page = run_page()
-    for _ in range(12):        # the documents come first: skip them until the first question
-        if any(button.label == "Yes" for button in page.button):
+    for _ in range(12):        # the documents come first: skip them until the first one-click item
+        if any(button.label == "Done" for button in page.button):
             break
         next(button for button in page.button if button.label in SKIP_LABELS).click()
         page.run()
-    # "Did you enter with your passport?" is answered by the entry stamp since 2026-11-28 (migration_plan 10.13):
-    # the first yes/no question is now one no document answers
-    assert any("Are you currently in Türkiye?" in m.value for m in page.markdown)
-    widget(page.button, "Yes").click()
+    # Since 2026-11-30 step 1 of an empty file asks no yes/no question: "Are you in Türkiye?" is deduced from the
+    # entry stamp, and "Have you declared enough money?" is a to-do ticked with one click.
+    assert any("Declare that you have enough money for your stay" in m.value for m in page.markdown)
+    widget(page.button, "Done").click()
     page.run()
     assert not page.exception
     with TwinStore(page_env) as store:
         facts = {f.field: f for f in store.current_facts("demo-user", IKAMET.id)}
-    assert facts["is_in_turkiye"].value is True and facts["is_in_turkiye"].confirmed
+    assert facts["financial_capacity_declared"].value is True and facts["financial_capacity_declared"].confirmed
 
 
 def test_an_approved_e_mail_opens_in_gmail_already_filled_in(page_env):

@@ -137,7 +137,8 @@ def test_a_value_a_document_would_give_is_not_asked_before_that_document_is_read
     upload = state_for_model(briefing)["upload_first"]
     assert any("nationality" in fields for fields in upload.values())
     kinds = [step.kind for step in briefing.steps]
-    assert kinds.index("upload") < kinds.index("answer")              # uploads come before questions
+    # uploads come before questions (since 2026-11-30 step 1 of an empty file has no question left at all)
+    assert "answer" not in kinds or kinds.index("upload") < kinds.index("answer")
 
 
 def test_a_value_the_read_document_did_not_give_is_asked():
@@ -193,7 +194,10 @@ def test_inputs_are_asked_before_the_value_computed_from_them():
 def test_a_nationality_not_in_the_table_asks_the_visa_and_the_end_of_stay_once():
     briefing = briefing_with(ITALIAN_PASSPORT | ENTRY_STAMP | {"nationality": "Mexican"}, BOTH)
     asked = asked_now(briefing)
-    assert {"legal_stay_expiry_date", "visa_required"} <= asked and "nationality" not in asked
+    # the end of the legal stay is needed for step 1 (the online application); the visa page for the IRO file, so
+    # "Did you need a visa?" comes with that later step (2026-11-30)
+    assert "legal_stay_expiry_date" in asked and "nationality" not in asked
+    assert "visa_required" in {q.field for q in briefing.later}
     assert "visa_page_present" not in asked        # only after "Did you need a visa?" says yes
 
 
@@ -202,7 +206,8 @@ def test_a_question_an_exemption_makes_unnecessary_is_not_asked():
     assert "visa_page_present" not in asked_now(briefing_with({}, []))                       # the passport decides
     italian = briefing_with(ITALIAN_PASSPORT, ["passport_identity_page"])         # entry stamp not read yet
     assert "visa_page_present" not in {q.field for q in italian.questions}           # not needed at all
-    assert "fee_payment_required" in asked_now(briefing_with({}, []))     # it decides whether the receipt is needed
+    # the card fee is a to-do since 2026-11-30 ("Pay the card fee": paid, or "I don't have to pay it")
+    assert "fee_payment_required" in PACK.todo_fields() and "fee_payment_required" not in asked_now(briefing_with({}, []))
 
 
 @pytest.mark.parametrize("printed", ["ITALIANA", "Repubblica Italiana", "DEUTSCH", "FRANÇAISE", "ESPAÑOLA",

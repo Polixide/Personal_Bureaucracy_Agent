@@ -105,8 +105,10 @@ CHECKLIST_ICONS = {"complete": ":green[:material/check_circle:]", "needs confirm
                    "missing": ":gray[:material/radio_button_unchecked:]", "ambiguous": ":orange[:material/help:]"}
 CHECKLIST_LABELS = {"complete": "Ready", "needs confirmation": "Check the values", "missing": "Not uploaded yet",
                     "ambiguous": "Unclear"}
-KIND_WORDS = {"decide": "Your approval", "fix": "A problem to fix", "confirm": "Check what I read",
-              "upload": "A document", "answer": "A question", "improve": "A recommendation", "try": "Next official step"}
+KIND_WORDS = {"decide": "Your approval", "fix": "A problem to solve", "confirm": "Check what I found",
+              "upload": "A document", "todo": "Something to prepare", "answer": "A question",
+              "check": "To check with the office", "improve": "A recommendation", "do": "The official step",
+              "try": "Next official step"}
 RUN_LABELS = {"answered": "Answer ready", "needs_user_input": "The agent asked you a question",
               "needs_human_review": "Answer needs your review", "fallback": "Answer built from the rules alone",
               "invalid_input": "Message not sent (Gate 0)"}
@@ -283,10 +285,13 @@ def fact_rows(view: FactView) -> list[dict]:
 
 
 def shown_value(pack: Pack, field: str, value) -> str:
-    """A value as the user knows it: the label of a choice ("Rental agreement in my name") instead of its code."""
+    """A value as the user knows it: yes / no, the label of a choice ("Rental agreement in my name") instead of its
+    code, dates as YYYY-MM-DD."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
     spec = pack.field(field)
     labels = {stored: label for label, stored in spec.choices.items()} if spec is not None else {}
-    return labels.get(value, str(value))
+    return labels.get(value, value.isoformat() if isinstance(value, date) else str(value))
 
 
 def open_item_count(briefing: Briefing) -> int:
@@ -302,23 +307,6 @@ def remaining_steps(steps: list[Step], skipped: list[str]) -> list[Step]:
     """The plan without the steps the user skipped for now (skipped ones come back at the end)."""
     kept = [step for step in steps if step_key(step) not in skipped]
     return kept + [step for step in steps if step_key(step) in skipped]
-
-
-def journey(pack: Pack, results: list[RuleResult]) -> list[tuple[str, str]]:
-    """The official steps in order with done / now / later (a step is done when its rules pass and so did the one
-    before it)."""
-    status = {result.rule_id: result.status for result in results}
-    states, current_seen = [], False
-    for stage in pack.procedure.stages:
-        passed = all(status.get(rule_id) == "pass" for rule_id in stage.requires)
-        if passed and not current_seen:
-            states.append((stage.title, "done"))
-        elif not current_seen:
-            states.append((stage.title, "now"))
-            current_seen = True
-        else:
-            states.append((stage.title, "later"))
-    return states
 
 
 def sandbox_lines(pack: Pack, outcome: SimulationOutcome) -> list[str]:
@@ -679,11 +667,11 @@ def reset_box(store: TwinStore, user_id: str) -> None:
 
 
 # ------------------------------------------------------------- journey --
-def preparation_rail(pack: Pack, results: list[RuleResult]) -> None:
+def preparation_rail(pack: Pack, briefing: Briefing) -> None:
     """Sidebar: the official stages as a numbered rail (done, here, later) and the three shortcuts."""
     rail = st.session_state.get("rail") or st.sidebar
     rows = []
-    for number, (title, state) in enumerate(journey(pack, results), start=1):
+    for number, (title, state) in enumerate(((step.title, step.state) for step in briefing.journey), start=1):
         attributes = ' aria-current="step"' if state == "now" else ' class="pba-done"' if state == "done" else ""
         mark = "✓" if state == "done" else str(number)
         rows.append(f'<li{attributes}><span aria-hidden="true">{mark}</span>{html_text(title)}</li>')
@@ -705,30 +693,69 @@ def html_text(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def case_hero(pack: Pack, results: list[RuleResult], briefing: Briefing, compact: bool = False) -> None:
-    """The current official step in a dark teal hero: step n of m, where you are, one progress bar.
+def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing, compact: bool = False) -> None:
+    """The current official step in a dark teal hero: what it is, its deadline, how ready it is, and "I did it".
 
+    Nothing here is a gate: the step can be marked done at any time (the plan says what is still open).
     compact: one strip (the other views), so their content starts higher.
     """
-    states = journey(pack, results)
-    current = next(((number, title) for number, (title, state) in enumerate(states, start=1) if state == "now"), None)
+    current = briefing.current
     progress = (f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
-                f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
+                f"{briefing.checks_passed} of {briefing.checks_total} requirements of this step fine")
     if compact:
         with st.container(key="case_strip"):
-            step = f"Step {current[0]} of {len(states)} · {current[1]} · " if current is not None else ""
-            st.markdown(f"**{step}{briefing.where}** · {progress}")
+            st.markdown(f"**{briefing.where}** · {progress}")
         return
     with st.container(key="case_hero"):
         st.caption(pack.procedure.title)
-        if current is not None:
-            st.markdown(f"**Step {current[0]} of {len(states)} · {current[1]}** · you are here")
-        st.title(briefing.where[:1].upper() + briefing.where[1:] if current is not None
-                 else "Every official step is ready")
-        total = max(briefing.documents_total, 1)
-        st.progress(briefing.documents_ready / total,
-                    text=f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
-                         f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
+        if current is None:
+            st.title("Every official step is done" if briefing.journey else briefing.where)
+            undo_last_step(store, ctx, pack, briefing)
+            return
+        st.markdown(f"**Step {current.number} of {len(briefing.journey)} · {current.title}** · you are here")
+        st.title("Ready to do it" if current.ready else "Preparing this step")
+        st.write(step_status_line(current, ctx.today))
+        if current.how:
+            st.caption(current.how)
+        st.progress(briefing.checks_passed / max(briefing.checks_total, 1), text=progress)
+        step_buttons(store, ctx, pack, current, "hero")
+        undo_last_step(store, ctx, pack, briefing)
+
+
+def step_status_line(current, today: date) -> str:
+    """'Ready: do it by 9 December 2026 (9 days left).' / 'Still to prepare: 2 things. Do it by ...'."""
+    state = "Ready to do it" if current.ready else f"Still to prepare: {len(current.open_rules)} thing" + (
+        "s" if len(current.open_rules) != 1 else "") + " (you can go ahead anyway)"
+    if current.deadline is None:
+        return state + "."
+    days = (current.deadline - today).days
+    left = f"{days} day{'s' if days != 1 else ''} left" if days >= 0 else f"{-days} days late: do it as soon as you can"
+    return f"{state}. Do it by **{current.deadline.strftime('%d %B %Y').lstrip('0')}** ({left})."
+
+
+def step_buttons(store: TwinStore, ctx: ToolContext, pack: Pack, current, key: str) -> None:
+    """ "I did it" (with the day it was done) and an optional try in the sandbox."""
+    row = st.container(horizontal=True)
+    with row.popover("I did it", icon=":material/task_alt:", type="primary", key=f"done_{key}_{current.stage_id}"):
+        st.markdown(f"Done: **{current.title}**")
+        with st.form(f"done_form_{key}_{current.stage_id}", border=False):
+            day = st.date_input("When?", value=ctx.today, min_value=EARLIEST_DATE, max_value=ctx.today)
+            if st.form_submit_button("Yes, it's done", type="primary"):
+                service.mark_stage_done(store, pack, ctx.user_id, current.stage_id, day)
+                flash(f"Great: {current.title} is done. Here is what comes next.", "success")
+                st.rerun()
+    if row.button("Try it in the sandbox first", key=f"try_{key}_{current.stage_id}", icon=":material/science:",
+                  help="Optional: a pretend portal checks the step against your facts. Nothing is submitted."):
+        try_stage(store, pack, ctx.user_id, ctx.today, current.stage_id)
+
+
+def undo_last_step(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing) -> None:
+    """Pressed "I did it" by mistake? The last done step can be set back to not done."""
+    done = [step for step in briefing.journey if step.state == "done" and pack.stage(step.stage_id).done_when]
+    if done and st.button(f"Not done yet: {done[-1].title}", key=f"undo_{done[-1].stage_id}", type="tertiary",
+                          icon=":material/undo:"):
+        service.undo_stage(store, pack, ctx.user_id, done[-1].stage_id)
+        st.rerun()
 
 
 # --------------------------------------------------------- view: assistant --
@@ -1042,6 +1069,22 @@ def confirm_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
     fact = next((fact for fact in view.unconfirmed if fact.field == step.ref), None)
     if fact is not None:
         value_check(store, pack, ctx.user_id, fact)
+    elif step.ref in view.implied:
+        deduction_check(store, pack, ctx.user_id, step.ref, view.implied[step.ref], step.title)
+
+
+def deduction_check(store: TwinStore, pack: Pack, user_id: str, field: str, value, title: str) -> None:
+    """A value code deduced (you are in Türkiye: your entry stamp says so): Yes saves it, Change corrects it."""
+    st.markdown(f"{field_question(pack, field)}  \n### {shown_value(pack, field, value)}")
+    st.caption(title.split("(", 1)[-1].rstrip(")") if "(" in title else "deduced by code")
+    buttons = st.container(horizontal=True)
+    if buttons.button("Yes, that's right", key=f"implied_{field}", type="primary", icon=":material/check:"):
+        save_answers(store, pack, user_id, {field: value})
+    with buttons.popover("Change it", icon=":material/edit:"):
+        with st.form(f"implied_change_{field}", border=False):
+            new = field_input(pack, field, f"implied_value_{field}")
+            if st.form_submit_button("Save") and new is not None:
+                save_answers(store, pack, user_id, {field: new})
 
 
 def value_check(store: TwinStore, pack: Pack, user_id: str, fact: Fact) -> None:
@@ -1123,6 +1166,66 @@ def answer_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, 
               type="tertiary")
 
 
+def todo_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
+    """Something to prepare: what and why, its source, one button per outcome (with its input when it has one)."""
+    todo = pack.todo(step.ref)
+    if todo is None:
+        return
+    st.markdown(f"**{todo.title}**")
+    if todo.detail:
+        st.caption(todo.detail)
+    if todo.source_ids:
+        st.caption("Source: " + source_links(pack, todo.source_ids))
+    if todo.input:
+        with st.form(f"todo_{todo.id}", border=False):
+            value = field_input(pack, todo.input, f"todo_input_{todo.id}")
+            if st.form_submit_button(todo.options[0].label, type="primary") and value is not None:
+                tick_todo(store, pack, ctx.user_id, todo.id, 0, {todo.input: value})
+    else:
+        row = st.container(horizontal=True)
+        for number, option in enumerate(todo.options):
+            if row.button(option.label, key=f"todo_{todo.id}_{number}", type="primary" if number == 0 else "secondary"):
+                tick_todo(store, pack, ctx.user_id, todo.id, number)
+    st.button("Later", key=f"skip_{step_key(step)}", on_click=skip_step, args=(step_key(step),), type="tertiary")
+
+
+def tick_todo(store: TwinStore, pack: Pack, user_id: str, todo_id: str, option: int, extra: dict | None = None) -> None:
+    """Record the to-do's outcome as the user's own confirmed values."""
+    typed = {name: value.isoformat() if isinstance(value, date) else value for name, value in (extra or {}).items()}
+    try:
+        service.record_todo(store, pack, user_id, todo_id, option, typed)
+        flash("Saved. Your plan is updated.", "success")
+    except ValueError as error:
+        flash(f"Not saved: {error}", "error")
+    st.rerun()
+
+
+def check_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
+    """Something only the office knows (a published window): the user checks it; it never blocks anything."""
+    rule = pack.rule(step.ref)
+    st.markdown(f":blue[:material/apartment:] {rule_label_by_id(pack, step.ref)}")
+    if rule is not None:
+        st.caption("Check it here: " + source_links(pack, rule.source_ids))
+    buttons = st.container(horizontal=True)
+    buttons.button("Ask the assistant", key=f"ask_{step.ref}", on_click=ask_in_chat,
+                   args=(f"How do I check this: {rule_label_by_id(pack, step.ref)}?",))
+    buttons.button("OK, I'll check it", key=f"skip_{step_key(step)}", on_click=skip_step, args=(step_key(step),),
+                   type="tertiary")
+
+
+def do_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
+    """The official step itself: how, by when, then "I did it"."""
+    current = next((s for s in st.session_state.get("journey", []) if s.stage_id == step.ref), None)
+    st.markdown(f"**{stage_title(pack, step.ref)}**")
+    if step.detail:
+        st.caption(step.detail)
+    stage = pack.stage(step.ref)
+    if stage is not None and stage.source_ids:
+        st.caption("Source: " + source_links(pack, stage.source_ids))
+    if current is not None:
+        step_buttons(store, ctx, pack, current, "now")
+
+
 def try_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """Nothing blocks: try the official step in the mock portal first."""
     st.markdown(f"Nothing blocks **{stage_title(pack, step.ref)}**. Try it in the sandbox, then do it for real.")
@@ -1131,7 +1234,8 @@ def try_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, ste
 
 
 STEP_VIEWS = {"decide": decide_step, "fix": fix_step, "improve": fix_step, "confirm": confirm_step,
-              "upload": upload_step, "answer": answer_step, "try": try_step}
+              "upload": upload_step, "todo": todo_step, "answer": answer_step, "check": check_step, "do": do_step,
+              "try": try_step}
 
 
 def coming_up(steps: list[Step]) -> None:
@@ -1142,11 +1246,15 @@ def coming_up(steps: list[Step]) -> None:
     with st.expander(f"The whole plan ({len(steps)} steps)"):
         for number, step in enumerate(steps, start=1):
             st.markdown(f"{number}. {step.title}")
+        later = st.session_state.get("coming_up") or []
+        if later:
+            st.markdown("**After this step:** " + " · ".join(later))
         st.caption("Computed by code from your documents and answers; it updates by itself.")
 
 
 def short_step(step: Step) -> str:
-    title = step.title.removeprefix("Upload, if you have it: ").removeprefix("Fix: ").removeprefix("Recommended: ")
+    title = (step.title.removeprefix("Upload, if you have it: ").removeprefix("To solve: ")
+             .removeprefix("Recommended: ").removeprefix("Check with the office: "))
     return title if len(title) <= 60 else title[:57] + "…"
 
 
@@ -1786,11 +1894,13 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
     view = ctx.view()
     results = evaluate_rules(pack, view.fact_map())
     briefing = build_briefing(pack, store.list_documents(ctx.user_id), store.list_proposals(ctx.user_id), view, results)
-    preparation_rail(pack, results)
+    st.session_state["journey"] = briefing.journey
+    st.session_state["coming_up"] = briefing.coming_up
+    preparation_rail(pack, briefing)
     chosen = st.segmented_control("View", list(VIEWS), format_func=VIEWS.get, key="view",
                                   default=None if "view" in st.session_state else "assistant",
                                   label_visibility="collapsed") or "assistant"
-    case_hero(pack, results, briefing, compact=chosen != "assistant")
+    case_hero(store, ctx, pack, briefing, compact=chosen != "assistant")
     procedure_banner(store, ctx.user_id, pack)
     if pack.procedure.status == "unverified":
         st.warning("The rules of this procedure are not verified yet. Check every result with the official office.")

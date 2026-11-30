@@ -8,6 +8,8 @@ Rules (the provenance guarantees of milestone 1, now generic):
   4. If different sources disagree, the value is withheld (unknown) and the conflict is reported.
   5. Derived fields (procedure.json `derived`) are computed by code from the resulting values,
      unless the field already has an explicit value.
+  6. A derivation marked `confirm` is a deduction ("you are in Türkiye: your entry stamp says so"): its value is
+     kept apart in `implied`, shown to the user as a value to check, and counts only once the user confirms it.
 """
 import hashlib
 import json
@@ -18,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.models import DerivedField, FactMap, FactValue, Pack
+from src.pack import coerce_value
 from src.twin.models import RESOLUTION_REF, Fact, TwinDocument
 
 
@@ -28,6 +31,7 @@ class FactView(BaseModel):
     conflicts: dict[str, list[FactValue]] = Field(default_factory=dict)
     unconfirmed: list[Fact] = Field(default_factory=list)
     derived: dict[str, FactValue] = Field(default_factory=dict)
+    implied: dict[str, FactValue] = Field(default_factory=dict)     # deductions waiting for the user's yes (rule 6)
 
     def fact_map(self) -> FactMap:
         """Values for src.rules (unknown fields are simply absent)."""
@@ -126,6 +130,11 @@ def _derive(pack: Pack, rule: DerivedField, values: dict[str, FactValue], docume
         return add_days(start, days)
     if rule.op == "lookup":
         return table_value(pack, rule.table, values.get(rule.args[0]))
+    if rule.op == "value_if_all":
+        args = [values.get(name) for name in rule.args]
+        if all(arg is not None and arg is not False for arg in args):
+            return coerce_value(pack.field(rule.field), rule.value)
+        return None
     raise ValueError(f"Unknown derivation {rule.op!r}")
 
 
@@ -193,9 +202,14 @@ def build_view(pack: Pack, facts: list[Fact], documents: list[TwinDocument], tod
         if rule.field in view.values or rule.field in view.conflicts:
             continue
         value = _derive(pack, rule, view.values, documents, confirmed, today)
-        if value is not None:
-            view.values[rule.field] = value
-            view.derived[rule.field] = value
+        if value is None:
+            continue
+        if rule.confirm:
+            if rule.field not in {fact.field for fact in view.unconfirmed}:
+                view.implied[rule.field] = value
+            continue
+        view.values[rule.field] = value
+        view.derived[rule.field] = value
     return view
 
 
@@ -214,7 +228,7 @@ def provisional_values(pack: Pack, view: FactView, documents: list[TwinDocument]
     today = view.values.get("current_date") if isinstance(view.values.get("current_date"), date) else date.today()
     provisional: dict[str, FactValue] = {}
     for rule in pack.procedure.derived:
-        if rule.field in view.values or rule.op == "today":
+        if rule.field in view.values or rule.op == "today" or rule.confirm:
             continue
         value = _derive(pack, rule, merged, documents, [], today)
         if value is not None:
