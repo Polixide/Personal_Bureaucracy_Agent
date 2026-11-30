@@ -110,7 +110,8 @@
         "R003",
         "R004",
         "R005",
-        "R006"
+        "R006",
+        "R018"
       ],
       "done_when": [
         "online_application_completed"
@@ -120,11 +121,12 @@
         "application_channel": "https://e-ikamet.goc.gov.tr/"
       },
       "deadline": "legal_stay_expiry_date",
-      "how": "Fill in the short-term residence permit application on e-ikamet.goc.gov.tr (the official site), then print the form it generates.",
+      "how": "Fill in the short-term residence permit application on e-ikamet.goc.gov.tr (the official site): it asks for your address in Türkiye, a phone number and an e-mail. Then print the form it generates.",
       "source_ids": [
         "GOV_GENERAL_INFO",
         "GOV_RESIDENCE_INFO",
-        "SAB_EXCHANGE_CURRENT"
+        "SAB_EXCHANGE_CURRENT",
+        "GOV_SHORT_TERM_FORM_2026"
       ]
     },
     {

@@ -38,9 +38,19 @@ class NextAction(BaseModel):
     ref: str = Field(min_length=1)
 
 
+GENERAL_MAX_CHARS = 1500
+
+
 class FinalAnswer(BaseModel):
-    """The orchestrator's answer to the user."""
+    """The orchestrator's answer to the user.
+
+    language: the language the user's message is written in, named by the model before it writes the summary (a
+    small model then answers in it; code keeps no word lists to detect it). general: general knowledge that STATE
+    and SOURCES do not hold, shown apart and labelled "general information" (never about the user's own case).
+    """
+    language: str = Field(default="", max_length=40)
     summary: str = Field(min_length=1, max_length=SUMMARY_MAX_CHARS)
+    general: str = Field(default="", max_length=GENERAL_MAX_CHARS)
     claims: list[Claim] = Field(default_factory=list)
     next_actions: list[NextAction] = Field(default_factory=list, max_length=MAX_NEXT_ACTIONS)
 

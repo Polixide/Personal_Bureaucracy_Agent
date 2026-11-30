@@ -4,24 +4,26 @@ Seen live with qwen2.5:3b (2026-11-20): asked "Explain where I am", it recorded 
 end date of 2026-12-31; told "I lost my ID card last week", it also recorded "loss reported: yes". Recorded chat
 facts stay unconfirmed, but they must still come from the user's words. A fact is accepted only when the message
 shows it:
-  - a date: the same day written in the message (31.12.2026, 2026-12-31, 31 December 2026, December 31, 2026);
+  - a date: the same day written in the message with digits (31.12.2026, 2026-12-31), or written with a month name
+    in any language with the same day and year ("31 December 2026", "31 dicembre 2026", "December 31, 2026");
   - a number: its digits are in the message;
-  - yes/no: the message uses a word of the field's name or question ("reported" for loss_reported), or it
-    answers yes / no (in any of the languages of src/language.py) to a question the plan is asking right now;
+  - yes/no: the plan is asking that question right now and the message is not only a question (the model reads the
+    answer, in any language), or the message uses a word of the field's name or question ("reported" for
+    loss_reported);
   - text: a word of the value is in the message ("lost" for "lost (or stolen)").
-Otherwise the call is refused and the model is told to ask the user.
+Otherwise the call is refused and the model is told to ask the user. What the model reads in the message (yes or no,
+which month) is the model's job: code keeps no word lists of the user's language (removed 2026-11-30, the user asked
+for no hard-coded vocabularies). A recorded value stays unconfirmed until the user confirms it with one click.
 """
 import re
 from datetime import date
 
 from src.document_processing.evidence import normalized
-from src.document_processing.vision import dates_in, to_date
-from src.language import MONTH_NAMES, NO_WORDS, STATEMENT_STARTS, YES_WORDS, words_of
+from src.agent.gate1 import written_dates
+from src.document_processing.vision import dates_in
 from src.models import Pack
 
-MONTHS = MONTH_NAMES      # in the user's language too: "3 settembre 2026" (src/language.py)
-DAY_MONTH_YEAR = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?,?\s+(\d{4})\b")
-MONTH_DAY_YEAR = re.compile(r"\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b")
+QUESTION_END = ("?", "\uff1f", "\u061f")      # ?, full-width ?, Arabic ?: punctuation, not words
 STOPWORDS = {"have", "has", "will", "your", "you", "with", "from", "that", "this", "when", "what", "where", "which",
              "there", "they", "their", "would", "should", "could", "does", "date", "please", "about", "into", "than"}
 MIN_WORD = 4
@@ -33,16 +35,8 @@ def words(text: str) -> set[str]:
 
 
 def message_dates(message: str) -> set[date]:
-    """Every date written in the message, with digits or with a month name (English or Turkish)."""
-    found = {day for day, _ in dates_in(message)}
-    text = normalized(message)
-    for day, month, year in DAY_MONTH_YEAR.findall(text):
-        if month in MONTHS:
-            found.add(to_date(int(day), MONTHS[month], int(year)))
-    for month, day, year in MONTH_DAY_YEAR.findall(text):
-        if month in MONTHS:
-            found.add(to_date(int(day), MONTHS[month], int(year)))
-    return {day for day in found if day is not None}
+    """Every date written in the message with digits (31.12.2026, 2026-12-31)."""
+    return {day for day, _ in dates_in(message)}
 
 
 def as_date(value) -> date | None:
@@ -66,49 +60,36 @@ def shares_word(message: str, text: str) -> bool:
 
 
 def states_something(message: str) -> bool:
-    """The message tells something (a date, or a sentence in the first person, or yes/no), not only asks.
+    """The message tells something (a date, or no question at all), not only asks.
 
-    Seen live: asked "Do I need an appointment?", a small model recorded an invented field. A question gets no
-    record_fact tool; "I lost my card last week" or "My passport ends on 15.07.2027" do.
+    Seen live: asked "Do I need an appointment?", a small model recorded an invented field. A message with a question
+    gets no record_fact tool unless it writes a date ("Ciao! A che punto sono?" asks: seen live 2026-11-30, counted
+    as a statement because of "Ciao!", a small model recorded facts); "I lost my card last week", "Sì" or "My
+    passport ends on 15.07.2027" do. A question is told by its punctuation, so this works in any language.
     """
-    if message_dates(message):
+    if message_dates(message) or written_dates(message):
         return True
-    for sentence in re.split(r"[.!?;\n]+", normalized(message)):
-        first = sentence.strip().split(" ", 1)[0].strip(",") if sentence.strip() else ""
-        if first in STATEMENT_STARTS:
-            return True
-    return False
-
-
-def answers_yes_no(message: str, value) -> bool:
-    """The message says yes (for True) or no (for False), and not both: "Sì, sono in Turchia" -> True."""
-    found = words_of(message)
-    said_yes, said_no = bool(found & YES_WORDS), bool(found & NO_WORDS)
-    if said_yes == said_no:
-        return False
-    return said_yes if value_is_true(value) else said_no
-
-
-def value_is_true(value) -> bool:
-    return value is True or str(value).strip().casefold() in ("true", "yes", "1", "evet", "si", "sì")
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?\uff1f\u061f;])\s+|\n+", message) if part.strip()]
+    asks = any(sentence.endswith(QUESTION_END) or sentence.startswith("\u00bf") for sentence in sentences)
+    return bool(sentences) and not asks
 
 
 def stated_in(message: str, pack: Pack, field: str, value, asked: set[str] | None = None) -> bool:
     """True when the message shows this value for this field (see the module docstring).
 
-    `asked`: the fields the plan is asking right now; a plain yes / no in any language answers one of them.
+    `asked`: the fields the plan is asking right now; the model reads the user's yes or no to one of them.
     """
     spec = pack.field(field)
     if spec is None:
         return True                      # the tool itself refuses unknown fields
     if spec.type == "date":
         day = as_date(value)
-        return day is not None and day in message_dates(message)
+        return day is not None and (day in message_dates(message) or (day.day, day.year) in written_dates(message))
     if spec.type == "int":
         digits = re.sub(r"\D", "", str(value))
         return bool(digits) and digits in re.sub(r"\D", " ", message).split()
     if spec.type == "bool":
-        if field in (asked or set()) and answers_yes_no(message, value):
+        if field in (asked or set()) and states_something(message):     # an answer, not only a question
             return True
         return shares_word(message, f"{field.replace('_', ' ')} {spec.question}")
     return shares_word(message, str(value))

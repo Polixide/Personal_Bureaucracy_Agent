@@ -20,7 +20,8 @@ PACKS = load_all_packs()
 PACK = PACKS["ikamet_first"]
 KNOWN = {"exchange_student": True, "planned_stay_months": 7, "permit_type": "short_term", "is_in_turkiye": True,
          "entered_with_passport": True, "application_date": "2026-11-10", "legal_stay_expiry_date": "2026-11-20",
-         "requested_permit_end_date": "2027-06-01"}
+         "requested_permit_end_date": "2027-06-01",
+         "turkey_address_present": True, "phone_present": True, "email_present": True}   # R018, step 1 since 2026-11-30
 
 
 def passport_info():

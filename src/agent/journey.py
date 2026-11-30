@@ -117,3 +117,25 @@ def later_rules(pack: Pack, steps: list[StepState]) -> set[str]:
         if step.state == "later":
             found |= set(stage_rules(pack, pack.stage(step.stage_id)))
     return found - focus
+
+
+def looks_done(pack: Pack, values: FactMap, read_types: set[str], steps: list[StepState]) -> dict[str, list[str]]:
+    """Steps not marked done that the user's file suggests are done, with the evidence (stage id -> reasons).
+
+    Evidence is what the pack says a step leaves behind: a document the step produces was read (a document with
+    `after` = the step, such as the form the online application prints), or one of the step's `done_when` facts is
+    already yes. Code finds the evidence; the agent decides whether to say so (src/agent/planner.py) and the user
+    confirms with "I did it". Added 2026-11-30: before, a user who uploaded the printed application form was still
+    told to do the online application.
+    """
+    found: dict[str, list[str]] = {}
+    for step in steps:
+        stage = pack.stage(step.stage_id)
+        if step.state == "done" or stage is None:
+            continue
+        reasons = [f"your {spec.description} was read" for spec in pack.procedure.documents
+                   if spec.after == stage.id and spec.doc_type in read_types]
+        reasons += [f"{name.replace('_', ' ')}: yes" for name in stage.done_when if values.get(name) is True]
+        if reasons:
+            found[stage.id] = reasons
+    return found

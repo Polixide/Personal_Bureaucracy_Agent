@@ -24,8 +24,10 @@ step** (src/agent/journey.py; since 2026-11-30 nothing in it is a gate):
 | 9 | do | the official step itself, with its deadline; "I did it" moves on | Do it: Online e-İkamet application (by 2026-12-09) |
 
 `STATE` for the model also has `journey`, `current_step` (how, deadline, ready), `todos`, `office_checks` and
-`next_steps_need`. The assistant answers in the language of the message (code names it: `REPLY LANGUAGE`), and may
-propose a value that follows from known facts with `record_fact(..., from_fields=[...])`; the user confirms it.
+`next_steps_need` and `steps_that_look_done` (a step the file shows done, with the evidence). The assistant answers
+in the language of the message: it names that language in `final_answer.language` before writing (no word lists in
+code, since 2026-11-30), and may propose a value that follows from known facts with
+`record_fact(..., from_fields=[...])`; the user confirms it.
 
 `briefing_markdown` writes it in plain words (the chat's first message, and the reply when the model is not usable).
 The app's helpers that the views share (questions, documents for a question, document status) moved here.
@@ -38,11 +40,12 @@ A ReAct agent built on the orchestrator's graph (`src/agent/orchestrator.py`), s
 - **Tools, chosen per message by code** (`offered_tools`; validated like every tool). With a **cloud model**
   (the backend it gets is a cloud one: `is_cloud_backend`) every chat tool is offered and STATE lists what can be prepared now (`can_prepare`: reminder
   dates, form ids, contact roles), so the assistant may prepare an e-mail, a reminder or a form for the next step on
-  its own (always a proposal). With a small local model: `search_procedures` and
-  `search_sources` always; `record_fact` only when the message tells something (a date, or a sentence in the first
-  person: "I lost…", "My passport…"), never for a question; the artifact tools (`build_checklist`, `create_ics`,
-  `draft_email`, `fill_pdf`: proposals for approval) and `simulate_submission` only when the message asks to prepare
-  or try something. Without a procedure, only `search_procedures` (the answer comes from the web passages).
+  its own (always a proposal). With a small local model: `search_sources` always; `search_procedures` when the
+  message names another procedure; `record_fact` only when the message tells something (a date, or no question:
+  told by its punctuation, in any language); the artifact tools are proposed by the plan in the Now box. Until
+  2026-11-30 a list of words decided whether the message asked to prepare something; offered on every message, a 3B
+  model used them unasked and every call took 40-80 s (seen live). A small local model names the language of the
+  message in a tiny call of its own (`named_language`, about 7 s) and gets it as `REPLY LANGUAGE`. Without a procedure, only `search_procedures` (the answer comes from the web passages).
   `final_answer` is the first option. No workers, and no `evaluate_rules`: facts from the chat stay unconfirmed, so
   it would change nothing. Small models used every tool they were given, unasked (seen live), hence this choice.
 - **Facts must come from the user's words** (`stated.py`). A recorded fact is accepted only if the message shows it:
@@ -57,13 +60,17 @@ A ReAct agent built on the orchestrator's graph (`src/agent/orchestrator.py`), s
   `MISSING_FAILED_RULE` (the plan beside the chat already lists every problem). Dates in the given passages and in
   values waiting for the user's check are allowed. A section id given as a ref becomes the first plan step of that
   section (seen live).
-- **General knowledge, marked (2026-11-28).** For a general question the sources do not answer ("how long can an
-  Italian stay without a visa?") the model may answer from general knowledge, starting that part with "General
-  information (not from the official sources I have, please verify):", then link it to the user's case (the rule
-  and source that apply, the fact still needed). The user's own statuses and dates, fees, addresses, phone numbers
-  and documents still come only from STATE or SOURCES, and no personal date is computed by the model (Gate 1's
-  `UNSUPPORTED_DATE` still refuses it). The self-review does not flag marked general sentences; the app shows
-  "part of this answer is general information" under such a reply (`ChatReply.general_information`).
+- **General knowledge, apart and labelled (2026-11-28, reworked 2026-11-30).** What STATE and SOURCES do not hold
+  (how long an Italian may stay without a visa, how a fee is usually paid, what a document is) the model answers
+  from general knowledge in `final_answer.general`; the reply shows it under "General information (not from the
+  official sources I have, please verify)". Before 2026-11-30 the prompt said fees, addresses and documents came
+  "only from STATE or SOURCES, otherwise name the official contact", so the assistant sent the user to IRO even when
+  asked for its general knowledge. The user's own statuses and dates still come only from STATE, and no personal
+  date is computed by the model (Gate 1's `UNSUPPORTED_DATE` checks the summary; `general` gets the completion and
+  rule-id checks, not the date check). The self-review accepts general knowledge in GENERAL as long as it says
+  nothing about the user's case; `ChatReply.general_information` marks such a reply.
+- **Tools named in the reply (2026-11-30).** Under each reply the app lists the tools the assistant used in that turn
+  (`record_fact`: saved for your confirmation; `create_ics`: a proposal for your approval).
 - **The user's values in STATE (2026-11-28).** STATE now holds `known_facts` (the Twin's confirmed and computed
   values, in the pack's field order), `computed_by_code` (which ones code derived, e.g. the end of the legal stay)
   and `computed_if_checked_values_are_right` (provisional values). Before, the model saw which rules pass and which

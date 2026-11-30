@@ -19,7 +19,10 @@ PACK = PACKS["ikamet_first"]
 APPLICATION_READY = {"exchange_student": True, "planned_stay_months": 7, "permit_type": "short_term",
                      "is_in_turkiye": True, "entered_with_passport": True, "application_date": "2026-11-10",
                      "legal_stay_expiry_date": "2026-11-20", "application_channel": "https://e-ikamet.goc.gov.tr/",
-                     "passport_expiry_date": "2027-08-01", "requested_permit_end_date": "2027-06-01"}
+                     "passport_expiry_date": "2027-08-01", "requested_permit_end_date": "2027-06-01",
+                     # since 2026-11-30 the online application also needs what its form asks (R018: address in
+                     # Türkiye, phone, e-mail; source GOV_SHORT_TERM_FORM_2026)
+                     "turkey_address_present": True, "phone_present": True, "email_present": True}
 
 
 @pytest.fixture

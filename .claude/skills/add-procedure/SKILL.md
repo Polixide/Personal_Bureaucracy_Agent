@@ -26,6 +26,8 @@ A procedure is a folder, not code. Create `procedures/<id>/` with:
    - `keywords`: phrases found anywhere in the document; they name a document that has no title;
    - `mrz`: `"passport"` or `"id_card"` when the document has a machine-readable zone (code reads it with its
      check digits and fills `holder_name`, `birth_date`, `expiry_date`, `document_number`, `nationality`).
+   `extracts` is what the requirements need from the document; a cloud reader may also return other facts of the
+   procedure written on it (checked against the page, confirmed by the user), so list what matters, not everything.
    Check a new document with `python -m eval.document_eval` after adding a synthetic sample to
    `eval/document_samples.py`.
    The journey (src/agent/journey.py; nothing in it is a gate):
@@ -34,7 +36,8 @@ A procedure is a folder, not code. Create `procedures/<id>/` with:
      with `"ask": "later"` such as `"applied_at_office"`); `done_date` = the date field set to the day it was done;
      `on_done` = values doing the step shows ("applied online" = the official channel); `deadline` = a date field shown
      as "do it by"; `how` = one or two sentences on where and how, backed by `source_ids`. Give sections a `stage` so
-     their rules are shown with that step, and a document a step produces (an application form) `"after": "<stage>"`.
+     their rules are shown with that step, and a document a step produces (an application form) `"after": "<stage>"`:
+     it is asked only after that step, and once read it tells the agent the step looks done.
    - `todos`: what the user prepares or does, instead of yes/no questions ("Sign the printed form", "Pay the fee and
      keep the receipt"): `{id, title, detail, options: [{label, sets: {field: value}}], input, stage, source_ids}`. The
      first option is the usual outcome; `input` is a field asked in the same card (the date a photo was taken).

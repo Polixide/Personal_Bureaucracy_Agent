@@ -33,6 +33,10 @@ open_rules=[], failing=[])`.
   does not count as open.
 - **focus**: the current step's rules plus rules of no step; empty when every step is done.
 
+- **looks done** (`looks_done`): a step not marked done whose evidence is in the file: a document with `after` = the
+  step was read (the form the online application prints), or one of its `done_when` facts is already yes. The
+  planner decides whether to say so; the user confirms with "I did it".
+
 ## Why it is built this way
 - Before 2026-11-30 the app read "the rules of the step pass" as "done": answering four questions marked the online
   application, the fingerprints and the IRO check as done, while a file with every document read stayed on step 1 and

@@ -41,9 +41,25 @@ Output: `PlanResult(steps=[Step(..., why, say, by="agent"), ...rest in code orde
 python -m pytest -q tests/test_planner.py tests/test_app.py -k "planner or now_box or ordered_by_code"
 ```
 
+## Tools and steps already done (2026-11-30)
+- **TOOLS**: code lists what it can prepare now (`src/agent/actions.suggestions`: the checklist, each form, a
+  reminder of each upcoming date, an e-mail to each contact), with ids T1, T2, ... and arguments built by code. The
+  model names in `tool` the one it would use for a step (a reminder of the step's deadline, an e-mail to the office);
+  code attaches that suggestion's arguments to the step (`Step.tool`, `tool_label`, `tool_args`, `tool_ask`) and drops
+  unknown ids and proposals already waiting for approval. The Now card shows "I'd use `create_ics`: ..." with
+  "Prepare it" (one click makes the proposal, which the user then approves). Without the model, the deadline reminder
+  goes with the official step and an e-mail to the office with a check (`code_tools`).
+- **MAYBE_DONE**: the official steps the file shows done (`journey.looks_done`: a document the step produces was read,
+  such as the printed application form, or one of its `done_when` facts is already yes), with ids D1, D2, .... The
+  model puts in `looks_done` those it agrees with; code keeps only ids with evidence. The hero then says "The agent
+  thinks you already did this step (your Application form was read). If so, press I did it."
+- **Who decides the steps.** The official steps come from the pack, written from the official sources: the agent never
+  invents a step of the law. It decides the path through them: what to do now, with which tool, which step is
+  already behind.
+
 ## Known limits
 - The model orders at most `PLAN_MAX_STEPS` (5) of the first `PLAN_CANDIDATES` (12) candidates.
-- Gate 1's text checks are English patterns, like the rest of Gate 1.
+- Gate 1's completion pattern is English; dates are checked in any language by day and year.
 
 ## Which questions reach the plan (2026-11-28)
 The candidate steps come from `src/agent/briefing.py`, which asks a value only when nothing else gives it: never a

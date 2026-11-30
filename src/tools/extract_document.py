@@ -30,7 +30,7 @@ from src.document_processing.transcribe import CloudTranscriber
 from src.document_processing.vision import read_image
 from src.document_processing.schemas import DOCUMENT_SCHEMAS, DocumentInfo
 from src.llm import Backend, is_cloud_backend
-from src.models import Pack
+from src.models import DocumentSpec, ExtractSpec, Pack
 from src.pack import coerce_fact
 from src.tools.common import ToolContext, ToolError, ToolSpec, require_pack
 from src.twin import service
@@ -71,9 +71,10 @@ class ExtractDocumentOutput(BaseModel):
     error: str | None = None
 
 
-def facts_from_grounded(pack: Pack, doc_type: str, grounded: dict[str, GroundedValue]) -> tuple[list[FactProposal], list[str]]:
-    """Map document fields to pack facts using procedure.json `documents[].extracts`."""
-    spec = pack.document(doc_type)
+def facts_from_grounded(pack: Pack, doc_type: str, grounded: dict[str, GroundedValue],
+                        spec: DocumentSpec | None = None) -> tuple[list[FactProposal], list[str]]:
+    """Map document fields to pack facts using procedure.json `documents[].extracts` (or the widened spec)."""
+    spec = spec or pack.document(doc_type)
     if spec is None:
         return [], [f"{doc_type} is not a document of procedure {pack.id}"]
     facts, issues = [], []
@@ -124,11 +125,42 @@ def unknown_observation(pages: list[int], tied: list[str]) -> DocumentObservatio
     return DocumentObservation(doc_type="unknown", issues=[issue], pages=pages, found_by="none")
 
 
+def widened(pack: Pack, spec: DocumentSpec, backend: Backend | None) -> DocumentSpec:
+    """With a cloud model, the document may also give other facts of this procedure that it shows.
+
+    Who decides what to read: the pack lists, per document, the facts the official requirements need from it; with a
+    cloud model the reader may also return any other fact that some document of the procedure gives (the address on
+    an application form, the phone number on a dorm certificate), so a document is read as completely as it can be.
+    Code checks every value against the page like the others (quote on the page, value in the quote, right type) and
+    these extra values wait for the user's confirmation. Yes/no and code-valued facts are not offered (added
+    2026-11-30). A small local model keeps the pack's list (it mislabels more).
+    """
+    if not is_cloud_backend(backend):
+        return spec
+    own = {extract.field for extract in spec.extracts}
+    more: dict[str, ExtractSpec] = {}
+    for other in pack.procedure.documents:
+        for extract in other.extracts:
+            field = pack.field(extract.field)
+            if extract.field in own or extract.field in more or field is None or field.type == "bool" or field.choices:
+                continue
+            more[extract.field] = ExtractSpec(field=extract.field, requires_confirmation=True, lines=extract.lines)
+    return spec.model_copy(update={"extracts": spec.extracts + list(more.values())})
+
+
+def extra_note(spec: DocumentSpec, facts: list[FactProposal]) -> list[str]:
+    """A note naming the facts read beyond the pack's list for this document."""
+    extra = [fact.field.replace("_", " ") for fact in facts if fact.field not in {e.field for e in spec.extracts}]
+    return [f"Also read (other facts of your procedure this document shows; please confirm): {', '.join(extra)}."] if extra else []
+
+
 def generic_observation(pack: Pack, spec_type: str, pages: list[TextPage], backend: Backend | None,
                         found_by: str) -> DocumentObservation:
     """A pack document without a typed schema: MRZ and checked model proposals (src/document_processing/generic.py)."""
-    generic = extract_generic(pages, pack.document(spec_type), pack, backend)
-    facts, issues = facts_from_grounded(pack, spec_type, generic.grounded)
+    spec = widened(pack, pack.document(spec_type), backend)
+    generic = extract_generic(pages, spec, pack, backend)
+    facts, issues = facts_from_grounded(pack, spec_type, generic.grounded, spec)
+    generic.notes += extra_note(pack.document(spec_type), facts)
     if backend is None:
         issues.append("No language model available: only machine-readable values were read")
     return DocumentObservation(doc_type=spec_type, grounded=generic.grounded, issues=generic.issues + issues,
@@ -171,12 +203,13 @@ def complete_typed(observation: DocumentObservation, pack: Pack, pages: list[Tex
     spec = pack.document(observation.doc_type)
     if spec is None or backend is None:
         return observation
+    spec = widened(pack, spec, backend)
     have = {fact.from_field for fact in observation.facts}
     wanted = [extract.source_field() for extract in spec.extracts if extract.source_field() not in have]
     if not wanted:
         return observation
     generic = extract_generic(pages, spec, pack, backend, only=wanted)
-    extra, issues = facts_from_grounded(pack, spec.doc_type, generic.grounded)
+    extra, issues = facts_from_grounded(pack, spec.doc_type, generic.grounded, spec)
     known = {fact.field for fact in observation.facts}
     extra = [fact.model_copy(update={"requires_confirmation": True}) for fact in extra if fact.field not in known]
     if extra:

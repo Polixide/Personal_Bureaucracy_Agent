@@ -26,7 +26,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.agent.journey import StepState, current_step, done_stages, focus_rules, journey
+from src.agent.journey import StepState, current_step, done_stages, focus_rules, journey, looks_done
 from src.models import Condition, Pack, Rule, RuleResult, Section, Todo
 from src.pack import coerce_fact
 from src.twin.facts import FactView, provisional_values
@@ -324,6 +324,10 @@ class Step(BaseModel):
     why: str = ""        # the agent's reason for this step now (src/agent/planner.py); "" when code ordered it
     say: str = ""        # the agent's words to start the step
     by: str = "code"     # who put the step in this position: "agent" or "code"
+    tool: str = ""       # the tool the agent would use for this step now (create_ics, draft_email, fill_pdf, ...)
+    tool_label: str = ""                              # what that tool would prepare ("Calendar: deadline ...")
+    tool_args: dict = Field(default_factory=dict)     # its arguments, built by code (src/agent/actions.py)
+    tool_ask: str = ""   # draft_email: the request the chat sends to the assistant, who writes the text
 
 
 class Briefing(BaseModel):
@@ -355,6 +359,7 @@ class Briefing(BaseModel):
     todos: list[TodoLine] = Field(default_factory=list)           # things to prepare for the current step
     checks: list[Requirement] = Field(default_factory=list)       # what only the office knows: the user checks it
     coming_up: list[str] = Field(default_factory=list)            # what the next steps will need
+    maybe_done: dict[str, list[str]] = Field(default_factory=dict)  # steps the file suggests are done: evidence
 
     def refs(self) -> set[str]:
         """Ids an answer about this briefing may point to."""
@@ -635,9 +640,15 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
         provisional={name: shown_text(value) for name, value in provisional_values(pack, view, documents).items()
                      if name not in HIDDEN_VALUES},
         journey=steps, current=current_step(steps), todos=open_todos(pack, view.values, today, current_step(steps)),
-        checks=office_checks(pack, today), coming_up=upcoming_needs(pack, results, steps))
+        checks=office_checks(pack, today), coming_up=upcoming_needs(pack, results, steps),
+        maybe_done=looks_done(pack, view.values, read_types(documents), steps))
     briefing.steps = plan_steps(pack, briefing, wanted_fields(pack, today))
     return briefing
+
+
+def read_types(documents: list[TwinDocument]) -> set[str]:
+    """The document types read so far."""
+    return {document.doc_type for document in documents if document.status == "analyzed" and document.doc_type}
 
 
 def known_values(pack: Pack, view: FactView) -> dict[str, str]:
@@ -822,6 +833,8 @@ def state_for_model(briefing: Briefing) -> dict:
         "todos": [todo.title + (f" ({todo.detail})" if todo.detail else "") for todo in briefing.todos],
         "office_checks": [check.description for check in briefing.checks],
         "next_steps_need": briefing.coming_up,
+        "steps_that_look_done": [{"step": step.title, "evidence": briefing.maybe_done[step.stage_id]}
+                                 for step in briefing.journey if step.stage_id in briefing.maybe_done],
     }
     if len(briefing.questions) > MODEL_QUESTIONS:
         data["more_questions"] = len(briefing.questions) - MODEL_QUESTIONS

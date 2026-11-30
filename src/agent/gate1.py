@@ -7,28 +7,35 @@ Checks (each failure is an Issue with a code the model gets back for repair):
   COMPLETION_CLAIM      text says something was submitted / paid / booked / sent / approved
   APPROVAL_CLAIM        text promises or announces approval
   UNKNOWN_AS_FAILURE    text calls an unknown rule failed
-  UNSUPPORTED_DATE      a date that is not a fact and not derived from a rule
+  UNSUPPORTED_DATE      a date that is not a fact and not derived from a rule (a date written with a month name, in
+                        any language, must have the day and year of such a date: no month vocabulary in code)
   UNGROUNDED_ACTION     a next action whose ref is not a rule, finding or proposal of this run
   INVENTED_RULE_ID      text cites a rule id the procedure does not have
   UNVERIFIED_NOT_LABELLED  unverified rules (or procedure) used without saying "unverified"
 Generic: nothing here names a procedure, a rule or a field.
+
+Language: the completion / approval patterns read English, the language of the prompts and of the procedure data.
+A reply in another language is checked for those by the self-review (src/agent/chat.py), whose criticisms must
+quote the reply; code keeps no word lists of other languages (removed 2026-11-30: the user asked for no hard-coded
+vocabularies). Every other check is structural: rule ids, refs, statuses, dates.
 """
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from src.agent.answer import FinalAnswer
-from src.language import MONTH_NAMES, NOT_DONE_WORDS, plain_lower, words_of
 from src.models import FactMap, Issue, Pack, RuleResult
 
 COMPLETION_CLAIM = re.compile(
     r"\b(?:already|successfully)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
     r"|\b(?:has|have)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
     r"|\b(?:was|were|is|are)\s+(?:been\s+)?(?:submitted|paid|booked|renewed|sent|approved|filed)\b"
-    r"|\b(?:i|we)\s+(?:have\s+)?(?:submitted|paid|booked|sent|filed)\b"
-    # Italian (the assistant answers in the user's language): "è stata inviata", "ho pagato", "sono già stati spediti"
-    r"|(?:\bè|\bsono|\bho|\bhai|\babbiamo)\s+(?:già\s+)?(?:stat[oaie]\s+)?"
-    r"(?:inviat|pagat|prenotat|approvat|presentat|consegnat|spedit)[oaie]\b", re.IGNORECASE)
+    r"|\b(?:i|we)\s+(?:have\s+)?(?:submitted|paid|booked|sent|filed)\b", re.IGNORECASE)
+# English words that, just before "submitted / paid / sent", make it a negation or a condition ("nothing is sent",
+# "once your application is submitted"): part of the English pattern above, not a vocabulary of the user's language.
+CONDITION_WORDS = {"not", "never", "nothing", "no", "none", "nobody", "yet", "once", "after", "when", "whenever",
+                   "until", "before", "if", "unless", "soon", "will", "would", "can", "could", "must", "should",
+                   "might", "need", "needs", "to"}
 APPROVAL_CLAIM = re.compile(
     r"\b(?:permit|application|request)\b.{0,60}\b(?:officially approved|will be approved|approval is guaranteed)\b"
     r"|\bguaranteed?\b.{0,30}\b(?:approval|acceptance|permit)\b", re.IGNORECASE)
@@ -38,10 +45,14 @@ FAILURE_WORDS = re.compile(
     re.IGNORECASE)
 ISO_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 EUROPEAN_DATE = re.compile(r"(?<!\d)(\d{2})[./](\d{2})[./](\d{4})(?!\d)")
-MONTHS = MONTH_NAMES      # English, Turkish, Italian, Spanish, French, German, Portuguese (src/language.py)
-MONTH_WORD = "(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?"
-DAY_MONTH_YEAR = re.compile(r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+" + MONTH_WORD + r",?\s+(\d{4})(?!\d)", re.IGNORECASE)
-MONTH_DAY_YEAR = re.compile(r"\b" + MONTH_WORD + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)", re.IGNORECASE)
+# A date written with a month name in any language: a day, one word (the month; a small word such as "de" may stand
+# around it) and a four-digit year: "9 December 2026", "9 dicembre 2026", "3 de febrero de 2027", "December 9, 2026".
+# Code knows no month names: it compares the day and the year with the dates it allows.
+WORD = r"[^\W\d_]"
+SMALL_WORD = rf"(?:{WORD}{{1,3}}\s+)?"
+DAY_WORD_YEAR = re.compile(rf"(?<![\d.])(\d{{1,2}}){WORD}{{0,2}}\.?\s+{SMALL_WORD}{WORD}{{3,}}\.?\s+{SMALL_WORD}(\d{{4}})(?!\d)")
+WORD_DAY_YEAR = re.compile(rf"(?<!{WORD}){WORD}{{3,}}\.?\s+(\d{{1,2}}){WORD}{{0,2}},?\s+(\d{{4}})(?!\d)")
+YEARS = range(1900, 2200)
 RULE_ID_LIKE = re.compile(r"\b[A-Z]{1,4}\d{3}\b")
 SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|\n+")
 
@@ -53,6 +64,7 @@ class GateContext:
     results: list[RuleResult] = field(default_factory=list)
     values: FactMap = field(default_factory=dict)
     refs: set[str] = field(default_factory=set)
+    texts: list[str] = field(default_factory=list)     # official passages: the dates they write are allowed too
 
 
 def sentences(text: str) -> list[str]:
@@ -60,21 +72,12 @@ def sentences(text: str) -> list[str]:
 
 
 def dates_in(text: str) -> list[date]:
-    """ISO, DD.MM.YYYY / DD/MM/YYYY and written dates ("9 December 2026", "Dec 9, 2026") in the text.
-
-    Impossible dates are skipped. Written dates were added on 2026-11-28: before, a date in words passed Gate 1
-    unchecked. Since 2026-11-30 month names are read in the user's language too ("9 dicembre 2026").
-    """
-    text = plain_lower(text)
+    """ISO, DD.MM.YYYY and DD/MM/YYYY dates in the text (impossible dates are skipped)."""
     found = []
     for year, month, day in ISO_DATE.findall(text):
         found.append((int(year), int(month), int(day)))
     for day, month, year in EUROPEAN_DATE.findall(text):
         found.append((int(year), int(month), int(day)))
-    for day, month, year in DAY_MONTH_YEAR.findall(text):
-        found.append((int(year), MONTHS[month.lower()], int(day)))
-    for month, day, year in MONTH_DAY_YEAR.findall(text):
-        found.append((int(year), MONTHS[month.lower()], int(day)))
     output = []
     for year, month, day in found:
         try:
@@ -82,6 +85,17 @@ def dates_in(text: str) -> list[date]:
         except ValueError:
             continue
     return output
+
+
+def written_dates(text: str) -> list[tuple[int, int]]:
+    """(day, year) of each date written with a month name, in any language ("9 dicembre 2026" -> (9, 2026)).
+
+    Written dates were read since 2026-11-28 with English and Turkish month names; since 2026-11-30 without any
+    month vocabulary: the day and the year are enough to tell a date that is not in STATE.
+    """
+    found = [(int(day), int(year)) for day, year in DAY_WORD_YEAR.findall(text)]
+    found += [(int(day), int(year)) for day, year in WORD_DAY_YEAR.findall(text)]
+    return [(day, year) for day, year in found if 1 <= day <= 31 and year in YEARS]
 
 
 def allowed_dates(pack: Pack | None, values: FactMap) -> set[date]:
@@ -146,11 +160,11 @@ def check_failed_rules_addressed(answer: FinalAnswer, gate: GateContext) -> list
 def not_done_before(sentence: str, start: int) -> bool:
     """The words just before "submitted / paid / sent" say it did not happen or is a condition.
 
-    "Nothing is sent until you approve it", "Once your application is submitted, ..." and "non è stato inviato" were
+    "Nothing is sent until you approve it" and "Once your application is submitted, ..." were
     refused as completion claims (found 2026-11-30). Only the clause before the verb counts (after the last comma).
     """
-    clause = re.split(r"[,;:()]", sentence[:start])[-1]
-    return "n't" in clause.casefold() or bool(words_of(clause) & NOT_DONE_WORDS)
+    clause = re.split(r"[,;:()]", sentence[:start])[-1].casefold()
+    return "n't" in clause or bool(set(re.findall(r"[a-z']+", clause)) & CONDITION_WORDS)
 
 
 def claims_completion(sentence: str) -> bool:
@@ -184,10 +198,21 @@ def check_unknown_as_failure(text: str, gate: GateContext) -> list[Issue]:
 
 
 def check_dates(text: str, gate: GateContext) -> list[Issue]:
-    allowed = allowed_dates(gate.pack, gate.values)
-    return [Issue(code="UNSUPPORTED_DATE", item=day.isoformat(),
-                  message=f"{day.isoformat()} is not a known fact or a rule-derived date; remove it or use read_twin")
-            for day in dates_in(text) if day not in allowed]
+    """Every date of the text is a fact, a rule-derived date or a date written in the given passages.
+
+    A date written with a month name must have the day and the year of one of them (code reads no month names).
+    """
+    allowed = allowed_dates(gate.pack, gate.values) | {day for passage in gate.texts for day in dates_in(passage)}
+    written = {(day.day, day.year) for day in allowed} | {pair for passage in gate.texts for pair in written_dates(passage)}
+    issues = [Issue(code="UNSUPPORTED_DATE", item=day.isoformat(),
+                    message=f"{day.isoformat()} is not a known fact or a rule-derived date; remove it or use read_twin")
+              for day in dates_in(text) if day not in allowed]
+    for day, year in written_dates(text):
+        if (day, year) not in written:
+            issues.append(Issue(code="UNSUPPORTED_DATE", item=f"day {day} of {year}",
+                                message=f"the date with day {day} in {year} is not a known fact or a rule-derived "
+                                        "date; remove it or write the date given in STATE"))
+    return issues
 
 
 def check_action_refs(answer: FinalAnswer, gate: GateContext) -> list[Issue]:
@@ -241,7 +266,19 @@ def verify(answer: FinalAnswer, gate: GateContext) -> list[Issue]:
     issues += check_action_refs(answer, gate)
     issues += check_rule_ids_in_text(text, gate)
     issues += check_unverified_label(answer, gate)
+    issues += check_general(answer, gate)
     return issues
+
+
+def check_general(answer: FinalAnswer, gate: GateContext) -> list[Issue]:
+    """The general-information part (general knowledge, shown labelled) gets the text checks except dates.
+
+    Its dates are general facts (the year of a law), not the user's: the self-review checks that it says nothing
+    about the user's own case.
+    """
+    if not answer.general.strip():
+        return []
+    return check_text_claims(answer.general) + check_rule_ids_in_text(answer.general, gate)
 
 
 def verify_text(text: str, gate: GateContext) -> list[Issue]:

@@ -25,6 +25,14 @@ has cards for to-dos (one button per outcome, an input when needed), office chec
 confirm ("Are you currently in Türkiye? yes — deduced from your entry stamp"). A document uploaded in the Now card is
 recognised first (the asked-for type is only a fallback), and a document card shows one value per field.
 
+**The agent's tools in view (2026-11-30):** each Now card names the tool behind it (`extract_document` for an upload,
+the Twin and `evaluate_rules` for an answer) or the tool the agent would use for the step ("I'd use `create_ics`:
+Calendar: legal stay expiry date", *Prepare it* makes the proposal to approve). A to-do offers the document that
+proves it (upload the receipt: the agent reads it and ticks the to-do) and one answer button; other outcomes are under
+*Something else*. The hero says when the agent thinks the step is already done ("your Application form was read").
+Each chat reply lists the tools it used. The plan is computed once per page (`current_plan`) and shared by the hero
+and the Now box.
+
 **Look (2026-11-28):** the interface of Marco's branch (`feature/marco-integration-review`) reproduced on these
 functions: the current official step in a dark teal hero (compact strip on the other views), the stages as a numbered
 rail in the sidebar with *Open current step* / *Ask about this step* / *Checks and warnings*, *Now: your next step*

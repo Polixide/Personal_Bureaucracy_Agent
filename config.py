@@ -44,6 +44,7 @@ AGENT_RECURSION_LIMIT = 100    # LangGraph node visits per run (well above MAX_S
 AGENT_PLANNING = os.getenv("AGENT_PLANNING", "auto").strip().lower()
 PLAN_CANDIDATES = 12     # steps shown to the model
 PLAN_MAX_STEPS = 5       # steps it may order
+PLAN_TOOLS = 8           # things the agent can prepare, offered to the planner (a tool per step)
 
 # ---------------------------------------------------------------- Gate 0 --
 # What the user sends is checked by code before any model call or Twin write (src/agent/gate0.py).

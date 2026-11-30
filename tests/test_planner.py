@@ -81,3 +81,60 @@ def test_the_plan_is_asked_again_only_when_the_case_or_the_model_changes(case):
     assert plan_key(briefing, "gpt") != plan_key(briefing, "qwen")
     shorter = briefing.model_copy(update={"steps": briefing.steps[1:]})
     assert plan_key(shorter, "gpt") != plan_key(briefing, "gpt")
+
+
+# ------------------------------------------------- tools and done steps (2026-11-30) --
+def reminder(field: str = "passport_expiry_date"):
+    from src.agent.actions import Suggestion
+    return Suggestion(tool="create_ics", label=f"Calendar: {field}", why="A reminder.",
+                      args={"title": "Reminder", "date_field": field, "description": "From your file."})
+
+
+def test_the_agent_names_the_tool_it_would_use_and_code_gives_its_arguments(case):
+    briefing, gate = case
+    reply = {"summary": "", "steps": [{"id": "S1", "tool": "T1", "say": "I can put the date in your calendar."},
+                                      {"id": "S2", "tool": "T9"}]}
+    plan = agent_plan(ScriptedBackend([reply]), briefing, gate, tools=[reminder()])
+    assert plan.steps[0].tool == "create_ics" and plan.steps[0].tool_args["date_field"] == "passport_expiry_date"
+    assert plan.steps[1].tool == ""                                        # an unknown tool id is dropped
+    assert '"TOOLS"' in plan_messages(briefing, [reminder()])[1]["content"]
+
+
+def test_a_tool_already_waiting_for_approval_is_not_offered_again(case):
+    briefing, gate = case
+    waiting = reminder().model_copy(update={"pending": True})
+    reply = {"summary": "", "steps": [{"id": "S1", "tool": "T1"}]}
+    assert agent_plan(ScriptedBackend([reply]), briefing, gate, tools=[waiting]).steps[0].tool == ""
+
+
+def test_a_step_the_file_shows_done_is_proposed_only_with_evidence(tmp_path):
+    from src.twin.models import TwinDocument
+    with TwinStore(tmp_path / "twin.sqlite") as store:
+        store.set_active_procedure(USER, PACK.id)
+        ctx = ToolContext(store=store, packs={PACK.id: PACK}, user_id=USER, today=date(2026, 11, 28),
+                          procedure_id=PACK.id)
+        view = ctx.view()
+        form = TwinDocument(doc_id="d1", file_path="form.pdf", status="analyzed", doc_type="ikamet_application_form")
+        briefing = build_briefing(PACK, [form], [], view, evaluate_rules(PACK, view.fact_map()))
+        gate = build_gate_context(ctx)
+    assert list(briefing.maybe_done) == ["official_application"]          # the printed form exists: it looks done
+    reply = {"summary": "", "steps": [{"id": "S1"}], "looks_done": ["D1", "D7"]}
+    assert agent_plan(ScriptedBackend([reply]), briefing, gate).looks_done == ["official_application"]
+    reply = {"summary": "", "steps": [{"id": "S1"}], "looks_done": []}
+    assert agent_plan(ScriptedBackend([reply]), briefing, gate).looks_done == []   # the agent does not agree
+
+
+def test_without_the_agent_the_deadline_reminder_goes_with_the_official_step(tmp_path):
+    from src.agent.planner import code_plan
+    with TwinStore(tmp_path / "twin.sqlite") as store:
+        store.set_active_procedure(USER, PACK.id)
+        for field, value in {"latest_entry_date": "2026-09-10", "nationality": "Italian"}.items():
+            service.record_app_value(store, PACK, USER, field, value)
+        ctx = ToolContext(store=store, packs={PACK.id: PACK}, user_id=USER, today=date(2026, 11, 28),
+                          procedure_id=PACK.id)
+        view = ctx.view()
+        briefing = build_briefing(PACK, [], [], view, evaluate_rules(PACK, view.fact_map()))
+    deadline = briefing.current.deadline_field
+    plan = code_plan(briefing, [reminder("passport_expiry_date"), reminder(deadline)])
+    do = next(step for step in plan.steps if step.kind == "do")
+    assert do.tool == "create_ics" and do.tool_args["date_field"] == deadline == "legal_stay_expiry_date"

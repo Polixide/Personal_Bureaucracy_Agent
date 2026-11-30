@@ -108,7 +108,9 @@ def test_asking_for_a_checklist_creates_a_proposal_not_a_file(store, tmp_path):
     replies = [d("build_checklist"),
                d("final_answer", {"summary": "I prepared a checklist. Approve it above to download it.",
                                   "claims": [{"rule_id": "R006", "status": "fail"}]})]
-    reply, _ = chat(store, replies, message="Can you make me a checklist?", tmp_path=tmp_path)
+    # a cloud model (all_tools) prepares from the chat; with a small local model the Now box proposes it (2026-11-30)
+    reply = run_chat("Can you make me a checklist?", store, PACKS, USER, TODAY, ScriptedBackend(replies),
+                     outbox_dir=tmp_path / "outbox", all_tools=True, review=False)
     assert reply.status == "answered" and len(reply.proposals) == 1
     [proposal] = store.list_proposals(USER)
     assert proposal.status == "proposed" and not (tmp_path / "outbox").exists()
@@ -181,13 +183,16 @@ def test_a_fact_the_user_did_not_write_is_refused(store):
 
 
 def test_tools_that_prepare_something_are_offered_only_when_asked(store):
+    """Changed 2026-11-30 (the user asked for no word lists): a list of words recognised "Please prepare a checklist";
+    now a small local model gets the artifact tools through the plan in the Now box, a cloud model in the chat."""
     seed(store, PASSPORT_TOO_SHORT)
     final = d("final_answer", {"summary": "Your passport ends too early.", "claims": [{"rule_id": "R006", "status": "fail"}]})
     _, backend = chat(store, [final], message="Explain where I am")
     actions = backend.calls[0]["schema"]["properties"]["action"]["enum"]
     assert actions[0] == "final_answer" and "build_checklist" not in actions and "evaluate_rules" not in actions
-    _, backend = chat(store, [final], message="Please prepare a checklist")
-    assert "build_checklist" in backend.calls[0]["schema"]["properties"]["action"]["enum"]
+    cloud = ScriptedBackend([final])
+    run_chat("Please prepare a checklist", store, PACKS, USER, TODAY, cloud, all_tools=True, review=False)
+    assert "build_checklist" in cloud.calls[0]["schema"]["properties"]["action"]["enum"]
 
 
 def test_dates_written_with_a_month_name_count_as_stated():

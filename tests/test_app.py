@@ -296,6 +296,44 @@ def test_the_now_box_shows_the_step_the_agent_chose_and_why(page_env, monkeypatc
     assert any("Planned by the agent" in c.value for c in page.caption)
 
 
+def test_the_now_box_shows_the_tool_the_agent_would_use_and_prepares_it_on_one_click(page_env, monkeypatch):
+    """2026-11-30: the agent names the tool for the step (arguments from code); one click makes the proposal."""
+    import src.llm as llm
+    from tests.fakes import ScriptedBackend
+    seed(page_env, passport_expiry_date="2027-07-15", requested_permit_end_date="2027-06-01")
+    plan = {"summary": "Let us get your file in order.",
+            "steps": [{"id": "S1", "tool": "T1", "why": "You see everything at once.", "say": "Here is my idea."}]}
+    monkeypatch.setattr(config, "AGENT_PLANNING", "1")
+    def fake_backend(*args, **kwargs):
+        backend = ScriptedBackend([plan, plan])
+        backend.model, backend.effort = "fake-model", ""
+        return backend
+    monkeypatch.setattr(llm, "agent_backend", fake_backend)
+    page = run_page()
+    assert not page.exception
+    assert any("I'd use `build_checklist`" in m.value for m in page.markdown)
+    widget(page.button, "Prepare it").click()
+    page.run()
+    with TwinStore(page_env) as store:
+        [proposal] = store.list_proposals("demo-user")
+    assert proposal.tool == "build_checklist" and proposal.status == "proposed"     # waits for approval
+
+
+def test_a_chat_reply_names_the_tools_it_used():
+    steps = [{"action": "record_fact", "ok": True}, {"action": "create_ics", "ok": True},
+             {"action": "draft_email", "ok": False}, {"action": "final_answer", "ok": True}]
+    line = app.tools_line({"steps": steps})
+    assert "`record_fact` (saved for your confirmation)" in line and "`create_ics` (a proposal" in line
+    assert "draft_email" not in line and "final_answer" not in line
+    assert app.tools_line({"steps": []}) == ""
+
+
+def test_a_to_do_offers_the_document_that_proves_it():
+    fee = IKAMET.todo("card_fee")
+    assert app.proof_document(IKAMET, fee).doc_type == "card_fee_receipt"
+    assert app.proof_document(IKAMET, IKAMET.todo("financial_means")) is None
+
+
 def test_with_the_local_model_the_plan_is_ordered_by_code_and_says_so(page_env):
     seed(page_env, passport_expiry_date="2027-07-15", requested_permit_end_date="2027-06-01")
     page = run_page()

@@ -892,7 +892,7 @@ showed both the old and the new value, and the process was confusing. Nothing is
 | `src/document_processing/extractor.py` | **adapt**: `plain_text` writes soft hyphens and non-breaking spaces as "-" and " " | Identifiers printed with soft hyphens ("POL‑SYN‑77881") never matched the model's value and were dropped: the 2-page synthetic policy is now read 6/6 and the student certificate 7/7 (were 5 each, local models). |
 | `src/twin/service.py`, `src/twin/facts.py`, `app.py` | **adapt**: correcting a document value closes the unsure reading of that field; the view hides readings corrected earlier; the document card shows one value per field (`source_values`) | Both values were shown, and the old unsure reading stayed in the assistant's state as a value to check. |
 
-### 11.2 The user's language (commit 02843a8)
+### 11.2 The user's language (commit 02843a8; the word lists were removed in 11.4)
 `src/language.py` (word lists). Gate 1 reads the clause before "submitted / paid / sent" ("Nothing is sent until you
 approve it", "Once your application is submitted" are no longer claims), refuses Italian claims too, and counts as rule
 ids only tokens with the procedure's own prefixes ("TR123" is not a rule). Written dates are checked in seven languages;
@@ -926,3 +926,29 @@ New tests: `tests/test_document_fixes.py`, `tests/test_language.py`, `tests/test
 Not done in this round: the typed İkamet reader (`src/document_processing/processor.py`, `evidence.py`) still knows
 the İkamet document types and two Sabancı phrases; moving it into the pack would change the legacy reader the tests
 pin down call by call. Other packs use the generic reader, which needs no engine code.
+
+### 11.4 The agent decides the path, code keeps no word lists (2026-11-30)
+User questions: "who decides the steps, shouldn't the agent? Shouldn't the Now box and the chat show the tool the agent
+wants to use instead of a list of options? Why does it still send me to IRO when I ask for its general knowledge? I do
+not want hard-coded vocabularies. It never asked for my address. Who decides what to extract?"
+
+| Module | Decision | Why |
+|---|---|---|
+| `src/language.py` | **delete** | Word lists in seven languages (months, yes/no, sentence openings, negations, "prepare" stems, language detection). Understanding the user's language is the model's job; code checks structure. |
+| `src/agent/gate1.py` | **adapt**: a date written with a month name, in any language, is checked by its day and year against the allowed dates (no month names in code; passages' dates are allowed through `GateContext.texts`); the completion pattern is English only again (other languages: the self-review); the `general` part of an answer gets the text checks but not the date check | No vocabulary, same protection: an invented date has a day or a year that is not in STATE. |
+| `src/agent/stated.py` | **adapt**: a date is stated when the message writes it with digits, or with a month name and the same day and year; a question is told by its punctuation; a yes/no to the question the plan asks is read by the model (the value stays unconfirmed until one click) | Same, without English/Turkish month names or first-person word lists. |
+| `src/agent/answer.py`, `src/agent/chat.py` | **adapt**: `FinalAnswer.language` (the model names the language of the message before writing; a small local model names it in a tiny call of its own, `named_language`, and gets it as `REPLY LANGUAGE`) and `FinalAnswer.general` (general knowledge, shown labelled; code drops it when it repeats the summary or holds the user's own dates, `kept_general`); the prompt no longer says "only from STATE or SOURCES, otherwise name the official contact": it answers from general knowledge and says where to confirm in one clause; the self-review accepts general knowledge in GENERAL and checks completion claims in any language; a cloud model gets every tool in the chat, a small local model gets the artifact tools through the plan in the Now box (no word list decides); the reply names the tools it used | The assistant sent the user to IRO even when asked for its general knowledge; a word list decided whether tools were offered. Seen live with qwen2.5:3b: offered every tool on every message, it drafted an e-mail nobody asked for and took about 4 minutes per reply; told the language by name it answers in Italian (82 s). |
+| `src/agent/planner.py`, `src/agent/actions.py` (unchanged), `src/agent/briefing.py`, `src/agent/journey.py` | **adapt**: the planner also gets the TOOLS code can prepare now (arguments built by code) and names, per step, the tool it would use; it gets the official steps the file shows done (`journey.looks_done`: a document the step produces was read, or a `done_when` fact is already yes) and says which ones look done; without the model a deadline reminder goes with the official step | The official steps come from the law (the pack); the agent decides the path through them: what now, with which tool, which step is already behind. |
+| `app.py` | **adapt**: the Now card shows "I'd use `tool`: what it prepares" with one click ("Prepare it" makes the proposal); each step names the tool behind it; a to-do offers the document that proves it (the receipt) and one answer, the other outcomes folded; the hero says when the agent thinks the step is already done; the chat reply lists the tools used | The Now box looked like a form with options instead of an agent proposing actions. |
+| `src/tools/extract_document.py` | **adapt**: with a cloud model a document may also give any other fact of the procedure that some document gives (`widened`), checked against the page like the others and kept for the user's confirmation | The pack decides what each document must give; the agent may read more, never without a quote code finds. |
+| `procedures/ikamet_first/procedure.json` | **adapt (data)**: step 1 also needs R018 (address in Türkiye, phone, e-mail: the online form asks them, source GOV_SHORT_TERM_FORM_2026), and its `how` says so | The address was asked only at the IRO step. Rule conditions unchanged. |
+
+Tests adapted because they described the behaviour the user asked to change: `test_chat::test_tools_that_prepare_something_are_offered_only_when_asked`
+and `test_chat::test_asking_for_a_checklist_creates_a_proposal_not_a_file` (no word list recognises "prepare a
+checklist": the chat prepares with a cloud model, `all_tools=True`; a local model gets the tool from the Now box), `test_journey::test_a_step_is_ready_when_only_what_doing_it_records_is_missing`
+(the fixture also gives the address, phone and e-mail step 1 now needs), `test_sandbox` (`APPLICATION_READY`) and
+`test_two_way_flow` (`KNOWN`): a ready online application now also has the address, phone and e-mail (R018), and
+`test_state_use::test_gate1_reads_dates_written_in_words` (a written date is read as day and year and checked against
+known dates; without month names code cannot tell that "31 February" is impossible, it is refused as unsupported
+instead of skipped), and `tests/test_language.py` (rewritten: no word lists). New tests in `tests/test_planner.py`, `tests/test_app.py`, `tests/test_document_fixes.py`.
+

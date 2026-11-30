@@ -97,11 +97,20 @@ def test_common_exchange_nationalities_are_in_the_table(country):
 
 
 def test_gate1_reads_dates_written_in_words():
-    """A date in words used to pass Gate 1 unchecked; now it is checked like an ISO date."""
-    from src.agent.gate1 import dates_in
-    assert dates_in("Your visa-free stay ends on 9 December 2026.") == [date(2026, 12, 9)]
-    assert sorted(dates_in("Apply before December 9, 2026 or Sept 1st, 2026")) == [date(2026, 9, 1), date(2026, 12, 9)]
-    assert dates_in("in May 2026") == [] and dates_in("31 February 2026") == []
+    """A date in words used to pass Gate 1 unchecked; now it is checked too.
+
+    Changed 2026-11-30 (the user asked for no hard-coded vocabularies): code no longer knows month names, so a written
+    date is read as its day and year, in any language, and must match a known date's day and year. Without month
+    names code cannot tell that February has no 31st; such a date is still refused unless a known date has day 31
+    in that year.
+    """
+    from src.agent.gate1 import GateContext, check_dates, written_dates
+    assert written_dates("Your visa-free stay ends on 9 December 2026.") == [(9, 2026)]
+    assert sorted(written_dates("Apply before December 9, 2026 or Sept 1st, 2026")) == [(1, 2026), (9, 2026)]
+    assert written_dates("in May 2026") == []
+    known = GateContext(pack=None, values={"legal_stay_expiry_date": date(2026, 12, 9)})
+    assert check_dates("Your visa-free stay ends on 9 December 2026.", known) == []
+    assert [issue.code for issue in check_dates("Apply before 31 February 2026.", known)] == ["UNSUPPORTED_DATE"]
 
 
 @pytest.mark.parametrize("procedure_id", ["ikamet_first", "ikamet_extension"])

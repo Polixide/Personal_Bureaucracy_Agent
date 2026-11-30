@@ -122,3 +122,27 @@ def test_an_unsure_reading_corrected_before_this_fix_is_hidden_too():
         view = service.twin_view(store, IKAMET, "u", TODAY)
         assert view.unconfirmed == []
         assert view.values["latest_entry_date"] == date(2026, 9, 10)
+
+
+# ------------------------------------------------- who decides what is read --
+def test_a_cloud_reader_also_returns_other_facts_of_the_procedure_the_document_shows(tmp_path):
+    """2026-11-30: the pack lists what a document must give; a cloud reader may also return other facts of the
+    procedure written on it (here a phone number on an address proof). Code checks the quote; the user confirms."""
+    path = tmp_path / "dorm.txt"
+    path.write_text("DORMITORY CERTIFICATE\nAddress: Orta Mah. Universite Cad. 27, Tuzla, Istanbul\n"
+                    "Phone: +90 500 000 00 00", encoding="utf-8")
+    reply = {"fields": [{"field": "turkey_address", "value": "Orta Mah. Universite Cad. 27, Tuzla, Istanbul",
+                         "page": 1, "quote": "Address: Orta Mah. Universite Cad. 27, Tuzla, Istanbul"},
+                        {"field": "turkey_phone", "value": "+90 500 000 00 00", "page": 1,
+                         "quote": "Phone: +90 500 000 00 00"},
+                        {"field": "contact_email", "value": "x@example.org", "page": 1, "quote": "x@example.org"}]}
+    cloud = ScriptedBackend([reply, reply])
+    cloud.cloud = True
+    [document] = extract_file(path, IKAMET, doc_type="address_proof_document", backend=cloud).observations
+    facts = {fact.field: fact for fact in document.facts}
+    assert facts["turkey_phone"].value == "+90 500 000 00 00" and facts["turkey_phone"].requires_confirmation
+    assert "contact_email" not in facts                       # not written on the page: refused by code
+    assert any("Also read" in note and "turkey phone" in note for note in document.notes)
+    local = ScriptedBackend([reply, reply])
+    [document] = extract_file(path, IKAMET, doc_type="address_proof_document", backend=local).observations
+    assert "turkey_phone" not in {fact.field for fact in document.facts}    # a local model keeps the pack's list

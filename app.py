@@ -35,7 +35,7 @@ from config import (AGENT_PLANNING, CHAT_MAX_REPAIRS, CHAT_MAX_STEPS, CLOUD_MAX_
                     PROVIDER_LABELS, UPLOAD_DIR, UPLOAD_TYPES as ALLOWED_UPLOADS, WORKER_STEPS)
 from src.agent import gate0, orchestrator
 from src.agent.gate1 import build_gate_context
-from src.agent.planner import PlanResult, agent_plan, plan_key
+from src.agent.planner import PlanResult, agent_plan, code_plan, plan_key
 from src.agent.actions import Suggestion, suggestions
 from src.agent.briefing import (OPEN_PROPOSALS, ORIGIN_WORDS, Briefing, Step, askable_fields, build_briefing,
                                 checklist_rows, count_status, document_status, documents_for, field_question,
@@ -44,7 +44,7 @@ from src.agent.chat import review_enabled, run_chat
 from src.llm import (USAGE, add_model_arguments, agent_backend, agent_model_label, chosen, document_backend,
                      document_model_label, documents_in_cloud, is_cloud, local_backend, missing_key,
                      model_argument_problem, usage_summary)
-from src.models import DocumentSpec, Pack, RuleResult, Source
+from src.models import DocumentSpec, Pack, RuleResult, Source, Todo
 from src.pack import load_all_packs
 from src.rag.crawl import load_corpus
 from src.rag.index import pack_chunks, search
@@ -67,7 +67,16 @@ NOT_ANSWERED = "not answered"
 UPLOAD_TYPES = list(ALLOWED_UPLOADS)
 STATUS_ICONS = {"pass": "✅", "fail": "❌", "unknown": "❔"}
 TOOL_ICONS = {"create_ics": ":material/event:", "draft_email": ":material/mail:", "fill_pdf": ":material/picture_as_pdf:",
-              "build_checklist": ":material/checklist:"}
+              "build_checklist": ":material/checklist:", "simulate_submission": ":material/science:",
+              "record_fact": ":material/edit_note:", "search_sources": ":material/menu_book:",
+              "search_procedures": ":material/travel_explore:"}
+# The tool behind a step the user answers in the Now box (a step the agent prepares names its own tool).
+TOOL_LINES = {"upload": "`extract_document` reads the file; code checks every value against the page.",
+              "answer": "your answer goes into the Digital Twin and `evaluate_rules` checks the step again.",
+              "confirm": "your yes makes the value count; `evaluate_rules` checks the step again.",
+              "todo": "your answer goes into the Digital Twin and `evaluate_rules` checks the step again."}
+TOOL_DONE = {"record_fact": "saved for your confirmation", "search_sources": "official sources searched",
+             "search_procedures": "procedures compared", "simulate_submission": "tried in the sandbox"}
 VIEWS = {"assistant": ":material/space_dashboard: Overview", "documents": ":material/description: Documents",
          "details": ":material/fact_check: Checks & details", "evaluation": ":material/monitoring: Evaluation"}
 # The look of Marco's interface (feature/marco-integration-review, src/ui/layout.py): a dark teal hero for the current
@@ -694,10 +703,12 @@ def html_text(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing, compact: bool = False) -> None:
+def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing, compact: bool = False,
+              plan: PlanResult | None = None) -> None:
     """The current official step in a dark teal hero: what it is, its deadline, how ready it is, and "I did it".
 
-    Nothing here is a gate: the step can be marked done at any time (the plan says what is still open).
+    Nothing here is a gate: the step can be marked done at any time (the plan says what is still open). When the
+    file suggests the step is already done and the agent agrees (plan.looks_done), the hero says so.
     compact: one strip (the other views), so their content starts higher.
     """
     current = briefing.current
@@ -716,6 +727,11 @@ def case_hero(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Briefing
         st.markdown(f"**Step {current.number} of {len(briefing.journey)} · {current.title}** · you are here")
         st.title("Ready to do it" if current.ready else "Preparing this step")
         st.write(step_status_line(current, ctx.today))
+        if plan is not None and current.stage_id in plan.looks_done:
+            who = "The agent thinks" if plan.by == "agent" else "It looks like"
+            reasons = "; ".join(briefing.maybe_done.get(current.stage_id, []))
+            st.markdown(f":material/smart_toy: **{who} you already did this step** ({reasons}). "
+                        "If so, press **I did it**.")
         if current.how:
             st.markdown(current.how)
         st.progress(briefing.checks_passed / max(briefing.checks_total, 1), text=progress)
@@ -760,11 +776,11 @@ def undo_last_step(store: TwinStore, ctx: ToolContext, pack: Pack, briefing: Bri
 
 
 # --------------------------------------------------------- view: assistant --
-def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, briefing: Briefing) -> None:
+def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, briefing: Briefing,
+                   plan: PlanResult) -> None:
     """Your next step (planned by the agent) beside the assistant, then what is ready and what it can prepare."""
     plan_side, chat_side = st.columns([2, 3], gap="large")
     with plan_side:
-        plan = current_plan(ctx, briefing)
         steps = remaining_steps(plan.steps, st.session_state.get("skipped", []))
         now_box(store, ctx, pack, view, steps, plan)
         coming_up(steps)
@@ -825,9 +841,23 @@ def chat_bubble(store: TwinStore, user_id: str, message: ChatMessage, unconfirme
         for fact in details.get("facts", []):
             if fact.get("fact_id") in unconfirmed:
                 fact_to_confirm(store, user_id, message, fact)
+        line = tools_line(details)
+        if line:
+            st.caption(line)
         if details.get("proposals"):
             st.caption(":material/gavel: Prepared for you: approve it in the **Now** box.")
         reply_footer(details)
+
+
+def tools_line(details: dict) -> str:
+    """The tools the assistant used in this turn, in plain words ("record_fact: saved for your confirmation")."""
+    used = list(dict.fromkeys(step["action"] for step in details.get("steps", [])
+                              if step.get("ok") and step.get("action") not in ("final_answer", "finish")))
+    if not used:
+        return ""
+    words = [f"`{tool}`" + (f" ({TOOL_DONE[tool]})" if tool in TOOL_DONE else " (a proposal for your approval)")
+             for tool in used]
+    return ":material/build: Tools used: " + " · ".join(words)
 
 
 def fact_to_confirm(store: TwinStore, user_id: str, message: ChatMessage, fact: dict) -> None:
@@ -990,17 +1020,19 @@ def planning_enabled() -> bool:
     return AGENT_PLANNING == "1" or (AGENT_PLANNING == "auto" and is_cloud(provider()))
 
 
-def current_plan(ctx: ToolContext, briefing: Briefing) -> PlanResult:
-    """The steps in the order the agent chose. Asked again only when the case or the model changes."""
+def current_plan(ctx: ToolContext, pack: Pack, view: FactView, briefing: Briefing) -> PlanResult:
+    """The steps in the order the agent chose, each with the tool it would use. Asked again only on a change."""
+    tools = suggestions(pack, view, ctx.today, ctx.store.list_proposals(ctx.user_id))
     if not planning_enabled():
-        return PlanResult(steps=briefing.steps)
+        return code_plan(briefing, tools)
     label = agent_model_label("chat", provider(), *chosen_model())
-    key = plan_key(briefing, label)
+    key = plan_key(briefing, label, tools)
     cached = st.session_state.setdefault("plans", {}).get(ctx.user_id)
     if cached is not None and cached[0] == key:
         return cached[1]
     with st.spinner("The agent is planning your next steps..."):
-        plan = agent_plan(agent_backend("chat", provider(), *chosen_model()), briefing, build_gate_context(ctx), label)
+        plan = agent_plan(agent_backend("chat", provider(), *chosen_model()), briefing, build_gate_context(ctx), label,
+                          tools)
     st.session_state["plans"][ctx.user_id] = (key, plan)
     return plan
 
@@ -1031,10 +1063,30 @@ def now_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step
         if step.say:
             st.markdown(f":material/smart_toy: {step.say}")
         STEP_VIEWS[step.kind](store, ctx, pack, view, step)
+        tool_offer(ctx, step)
         if step.why:
             st.caption(f"Why now: {step.why}")
         if plan is not None:
             st.caption(plan_note(plan))
+
+
+def tool_offer(ctx: ToolContext, step: Step) -> None:
+    """The tool the agent would use for this step now (it prepares a proposal), or the tool behind the step."""
+    if not step.tool:
+        if step.kind in TOOL_LINES:
+            st.caption(f":material/build: Tool: {TOOL_LINES[step.kind]}")
+        return
+    with st.container(border=True, key=f"tool_offer_{step_key(step)}"):
+        st.markdown(f"{TOOL_ICONS.get(step.tool, ':material/build:')} **I'd use `{step.tool}`:** {step.tool_label}")
+        if step.tool_ask:
+            st.button("Draft it with the assistant", key=f"tool_ask_{step_key(step)}", type="primary",
+                      icon=":material/edit:", on_click=ask_in_chat, args=(step.tool_ask,))
+        elif st.button("Prepare it", key=f"tool_run_{step_key(step)}", type="primary", icon=":material/construction:"):
+            observation = run_tool(build_registry(), step.tool, step.tool_args, ctx, "orchestrator")
+            flash("Prepared: read it and approve it in the Now box." if observation.ok else str(observation.error),
+                  "success" if observation.ok else "warning")
+            st.rerun()
+        st.caption("A proposal: nothing is saved, sent or booked until you approve it.")
 
 
 def decide_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
@@ -1168,7 +1220,11 @@ def answer_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, 
 
 
 def todo_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
-    """Something to prepare: what and why, its source, one button per outcome (with its input when it has one)."""
+    """Something to prepare: what and why, its source; upload the proof (the agent reads it) or say it is done.
+
+    The usual outcome is one button; the other outcomes are folded under "Something else" (before 2026-11-30 every
+    outcome was a button in a row, which read like a form rather than a guide).
+    """
     todo = pack.todo(step.ref)
     if todo is None:
         return
@@ -1177,6 +1233,12 @@ def todo_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, st
         st.caption(todo.detail)
     if todo.source_ids:
         st.caption("Source: " + source_links(pack, todo.source_ids))
+    proof = proof_document(pack, todo)
+    if proof is not None and not todo.input:
+        st.markdown(f":material/upload_file: Upload your {proof.description}: I read it and tick this for you.")
+        uploaded = st.file_uploader("Proof", type=UPLOAD_TYPES, key=f"todo_upload_{todo.id}", label_visibility="collapsed")
+        if uploaded is not None and st.button("Read it", key=f"todo_read_{todo.id}", type="primary"):
+            read_upload(store, ctx, pack, uploaded.name, uploaded.getvalue(), AUTO_TYPE, expected=proof.doc_type)
     if todo.input:
         with st.form(f"todo_{todo.id}", border=False):
             value = field_input(pack, todo.input, f"todo_input_{todo.id}")
@@ -1184,10 +1246,21 @@ def todo_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, st
                 tick_todo(store, pack, ctx.user_id, todo.id, 0, {todo.input: value})
     else:
         row = st.container(horizontal=True)
-        for number, option in enumerate(todo.options):
-            if row.button(option.label, key=f"todo_{todo.id}_{number}", type="primary" if number == 0 else "secondary"):
-                tick_todo(store, pack, ctx.user_id, todo.id, number)
+        if row.button(todo.options[0].label, key=f"todo_{todo.id}_0", type="secondary" if proof else "primary"):
+            tick_todo(store, pack, ctx.user_id, todo.id, 0)
+        if len(todo.options) > 1:
+            with row.popover("Something else", icon=":material/more_horiz:"):
+                for number, option in enumerate(todo.options[1:], start=1):
+                    if st.button(option.label, key=f"todo_{todo.id}_{number}"):
+                        tick_todo(store, pack, ctx.user_id, todo.id, number)
     st.button("Later", key=f"skip_{step_key(step)}", on_click=skip_step, args=(step_key(step),), type="tertiary")
+
+
+def proof_document(pack: Pack, todo: Todo) -> DocumentSpec | None:
+    """A document of the pack that shows what the to-do records (the receipt for "pay the fee"), if any."""
+    wanted = set(todo.fields())
+    return next((spec for spec in pack.procedure.documents
+                 if wanted & {extract.field for extract in spec.extracts}), None)
 
 
 def tick_todo(store: TwinStore, pack: Pack, user_id: str, todo_id: str, option: int, extra: dict | None = None) -> None:
@@ -1901,12 +1974,13 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
     chosen = st.segmented_control("View", list(VIEWS), format_func=VIEWS.get, key="view",
                                   default=None if "view" in st.session_state else "assistant",
                                   label_visibility="collapsed") or "assistant"
-    case_hero(store, ctx, pack, briefing, compact=chosen != "assistant")
+    plan = current_plan(ctx, pack, view, briefing) if chosen == "assistant" else None
+    case_hero(store, ctx, pack, briefing, compact=chosen != "assistant", plan=plan)
     procedure_banner(store, ctx.user_id, pack)
     if pack.procedure.status == "unverified":
         st.warning("The rules of this procedure are not verified yet. Check every result with the official office.")
     if chosen == "assistant":
-        view_assistant(store, ctx, pack, view, briefing)
+        view_assistant(store, ctx, pack, view, briefing, plan)
     elif chosen == "documents":
         view_documents(store, ctx, pack, view)
     elif chosen == "evaluation":

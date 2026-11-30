@@ -76,7 +76,9 @@ def test_the_current_step_shows_its_deadline_and_how_it_is_done(store):
 
 
 def test_a_step_is_ready_when_only_what_doing_it_records_is_missing(store):
-    seed(store, DOCUMENT_VALUES | {"is_in_turkiye": True, "requested_end_date": "2027-02-10"})   # deductions confirmed
+    seed(store, DOCUMENT_VALUES | {"is_in_turkiye": True, "requested_end_date": "2027-02-10",    # deductions confirmed
+                                   "turkey_address": "Orta Mah. Universite Cad. 27, Tuzla, Istanbul",   # the online
+                                   "turkey_phone": "+90 500 000 00 00", "contact_email": "student@example.org"})  # form
     current = briefing_of(store).current
     assert current.ready and current.open_rules == []           # the official channel is recorded by "I did it"
 

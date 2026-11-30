@@ -87,3 +87,11 @@ Seen live with GPT: a first name stored as the full name on an ID-card photo. Th
 confirm `holder_name` (`requires_confirmation`), because the card prints surname and given name on two lines and the
 model sometimes reads only one of them, even from a text PDF. With both: 0 wrong values believed
 (`docs/eval_documents.md`).
+
+## Who decides what is read (2026-11-30)
+The pack lists, per document, the facts the official requirements need from it (`documents[].extracts`). With a
+cloud model the reader may also return any other fact that some document of the procedure gives (`widened`: the
+address on an application form, the phone number on a dorm certificate; not yes/no facts or codes). Code checks those
+values like the others (the quote is on the page, the value is in the quote, the type is right) and keeps them for
+the user's confirmation; the document's notes say "Also read: ...". A local model keeps the pack's list.
+
