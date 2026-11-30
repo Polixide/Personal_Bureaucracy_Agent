@@ -19,6 +19,18 @@ class DocumentExtractionError(ValueError):
     """A supported document could not provide readable text."""
 
 
+# Characters PDF text layers use for printed hyphens and spaces (a soft hyphen, a non-breaking space): the same
+# characters a person reads as "-" and " ". Left as they are, "POL\u00adSYN\u00ad77881" never matched the value a model
+# copied as "POL-SYN-77881", so identifiers with hyphens were dropped (seen 2026-11-30 on a 2-page policy).
+PLAIN_CHARACTERS = str.maketrans({"\u00ad": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
+                                  "\u2212": "-", "\u00a0": " ", "\u2007": " ", "\u202f": " "})
+
+
+def plain_text(text: str) -> str:
+    """The page text with printed hyphens and spaces written as "-" and " "."""
+    return text.translate(PLAIN_CHARACTERS)
+
+
 @dataclass(frozen=True)
 class TextPage:
     number: int  # One-based original page; TXT is one logical page.
@@ -123,7 +135,7 @@ def read_page(page, number: int, transcribe: Callable | None = None) -> TextPage
     With `transcribe` (a cloud model), picture pages are read from their image; "" from it means it failed, and the
     page follows the local path.
     """
-    text = page.get_text()
+    text = plain_text(page.get_text())
     if transcribe is not None and is_picture_page(page, text):
         transcribed = transcribe(page, number)
         if transcribed.strip():
@@ -183,7 +195,7 @@ def extract_pages(file_path: str | Path, transcribe: Callable | None = None) -> 
 
     extension = path.suffix.lower()
     if extension == ".txt":
-        return [TextPage(1, path.read_text(encoding="utf-8-sig"))]
+        return [TextPage(1, plain_text(path.read_text(encoding="utf-8-sig")))]
     if extension != ".pdf" and extension not in IMAGE_EXTENSIONS:
         raise ValueError(f"Unsupported extension '{extension}'. Use PDF, TXT, JPG or PNG.")
 

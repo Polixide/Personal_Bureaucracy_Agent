@@ -30,11 +30,19 @@ def record_statement(store: TwinStore, pack: Pack, user_id: str, field: str, raw
 
 
 def correct_document_field(store: TwinStore, pack: Pack, user_id: str, doc_id: str, field: str, raw: Any) -> Fact:
-    """The user corrects (or confirms) one value of one document; the observation itself is kept."""
+    """The user corrects (or confirms) one value of one document; the observation itself is kept.
+
+    A reading of that field from that document that still waited for the user's check is closed: the corrected value
+    replaces it (seen live, 2026-11-30: the old reading stayed on screen and in the assistant's state).
+    """
     if store.get_document(user_id, doc_id) is None:
         raise ValueError(f"Unknown document {doc_id!r}")
-    return record_statement(store, pack, user_id, field, raw, confirmed=True, source_ref=doc_id,
-                            note="user correction of the document observation")
+    corrected = record_statement(store, pack, user_id, field, raw, confirmed=True, source_ref=doc_id,
+                                 note="user correction of the document observation")
+    for fact in store.current_facts(user_id, pack.id):
+        if fact.field == field and fact.source_ref == doc_id and not fact.confirmed:
+            store.close_fact(user_id, fact.fact_id)
+    return corrected
 
 
 def correct_unconfirmed(store: TwinStore, pack: Pack, user_id: str, fact_id: int, raw: Any) -> Fact:

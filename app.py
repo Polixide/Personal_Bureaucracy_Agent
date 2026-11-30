@@ -55,7 +55,7 @@ from src.tools.common import ToolContext
 from src.tools.open_links import open_links
 from src.tools.registry import build_registry, run_tool
 from src.twin import service
-from src.twin.facts import FactView
+from src.twin.facts import FactView, source_values
 from src.twin.models import ChatMessage, Event, Fact, ProposedAction, TwinDocument
 from src.twin.store import TwinStore
 
@@ -404,6 +404,16 @@ def reading_summary(pack: Pack, name: str, documents: list[TwinDocument]) -> str
     lines.append("")
     lines.append("Your plan is updated.")
     return "\n".join(lines)
+
+
+def other_document_note(pack: Pack, documents: list[TwinDocument], expected: str | None) -> str:
+    """When the file is not the document the Now card asked for: say what it is (it was saved as that)."""
+    found = {document.doc_type for document in documents if document.doc_type not in (None, "unknown")}
+    spec = pack.document(expected) if expected else None
+    if spec is None or not found or expected in found:
+        return ""
+    return (f"\n\nThis is not your {spec.description}: I saved it as what it is. "
+            f"The {spec.description} is still to upload.")
 
 
 def document_line(pack: Pack, document: TwinDocument) -> str:
@@ -1091,7 +1101,7 @@ def upload_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, 
     uploaded = st.file_uploader("File", type=UPLOAD_TYPES, key=f"upload_{step.ref}", label_visibility="collapsed")
     buttons = st.container(horizontal=True)
     if uploaded is not None and buttons.button("Read it", key=f"read_{step.ref}", type="primary"):
-        read_upload(store, ctx, pack, uploaded.name, uploaded.getvalue(), step.ref)
+        read_upload(store, ctx, pack, uploaded.name, uploaded.getvalue(), AUTO_TYPE, expected=step.ref)
     buttons.button("I don't have it yet", key=f"skip_{step_key(step)}", on_click=skip_step, args=(step_key(step),))
 
 
@@ -1342,8 +1352,8 @@ def document_body(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView
                                             FOUND_BY.get(observation.get("found_by", ""), "")) if part))
     if document.processing_error:
         st.error(friendly_error(document.processing_error))
-    known = [(readable(field).capitalize(), shown_value(pack, field, fact.value)) for field, facts in sorted(view.sources.items())
-             for fact in facts if fact.source_ref == document.doc_id]
+    known = [(readable(field).capitalize(), shown_value(pack, field, value))
+             for field, value in sorted(source_values(view, document.doc_id).items())]
     if known:
         st.html('<dl class="pba-values">' + "".join(f"<div><dt>{html_text(name)}</dt><dd>{html_text(str(value))}</dd></div>"
                                                      for name, value in known) + "</dl>")
@@ -1454,31 +1464,39 @@ def document_tools(store: TwinStore, ctx: ToolContext, pack: Pack, document: Twi
             st.rerun()
 
 
-def read_upload(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, content: bytes, doc_type: str) -> None:
-    """Read an upload under the profile lock and say what it gave."""
+def read_upload(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, content: bytes, doc_type: str,
+                expected: str | None = None) -> None:
+    """Read an upload under the profile lock and say what it gave.
+
+    `expected` is the document the Now card asked for: the file decides its own type, and the summary says so when
+    it is another document.
+    """
     def work() -> None:
-        documents = read_document(store, ctx, pack, name, content, doc_type)
+        documents = read_document(store, ctx, pack, name, content, doc_type, expected=expected)
         rejected = [document for document in documents if document.status == "rejected"]
-        flash(reading_summary(pack, name, documents), "error" if rejected else "success")
+        flash(reading_summary(pack, name, documents) + other_document_note(pack, documents, expected),
+              "error" if rejected else "success")
 
     if run_locked(ctx.user_id, "Reading the document...", work):
         st.rerun()
 
 
 def read_document(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, content: bytes, doc_type: str,
-                  pages: list[int] | None = None) -> list[TwinDocument]:
+                  pages: list[int] | None = None, expected: str | None = None) -> list[TwinDocument]:
     """Save the upload, register it in the Twin, run extract_document; returns the documents found in it."""
     path = save_upload(name, content, ctx.user_id)
     doc_id = doc_id_for(path)
     service.register_upload(store, ctx.user_id, doc_id, str(path), pack.id)
-    return run_extraction(store, ctx, doc_id, doc_type, pages)
+    return run_extraction(store, ctx, doc_id, doc_type, pages, expected)
 
 
 def run_extraction(store: TwinStore, ctx: ToolContext, doc_id: str, doc_type: str,
-                   pages: list[int] | None = None) -> list[TwinDocument]:
+                   pages: list[int] | None = None, expected: str | None = None) -> list[TwinDocument]:
     args: dict = {"doc_id": doc_id}
     if doc_type != AUTO_TYPE:
         args["doc_type"] = doc_type
+    elif expected:
+        args["expected_type"] = expected
     if pages:
         args["pages"] = pages
     observation = run_tool(build_registry(), "extract_document", args, ctx, "orchestrator")

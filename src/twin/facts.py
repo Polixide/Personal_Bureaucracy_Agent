@@ -49,6 +49,22 @@ def _value_of_source(facts: list[Fact]) -> Fact:
     return max(chosen, key=lambda fact: fact.fact_id or 0)
 
 
+def _superseded(fact: Fact, confirmed: list[Fact]) -> bool:
+    """An unsure reading the user later corrected for the same document (only the corrected value is current)."""
+    return any(other.field == fact.field and other.source_ref == fact.source_ref and other.provenance == "user_stated"
+               and (other.fact_id or 0) > (fact.fact_id or 0) for other in confirmed)
+
+
+def source_values(view: "FactView", source_ref: str) -> dict[str, FactValue]:
+    """The value each field has from one source now (a document): the user's correction beats the reading."""
+    found: dict[str, FactValue] = {}
+    for field, facts in view.sources.items():
+        mine = [fact for fact in facts if fact.source_ref == source_ref]
+        if mine:
+            found[field] = _value_of_source(mine).value
+    return found
+
+
 def _resolve_field(facts: list[Fact]) -> tuple[FactValue | None, list[FactValue]]:
     """Value of one field and, if sources disagree, the competing values."""
     resolutions = [fact for fact in facts if fact.source_ref == RESOLUTION_REF]
@@ -161,7 +177,8 @@ def build_view(pack: Pack, facts: list[Fact], documents: list[TwinDocument], tod
     """Apply the provenance rules (module docstring) to the current facts of one procedure."""
     view = FactView()
     confirmed = [fact for fact in facts if fact.confirmed and fact.valid_to is None]
-    view.unconfirmed = [fact for fact in facts if not fact.confirmed and fact.valid_to is None]
+    view.unconfirmed = [fact for fact in facts if not fact.confirmed and fact.valid_to is None
+                        and not _superseded(fact, confirmed)]
     by_field: dict[str, list[Fact]] = {}
     for fact in confirmed:
         by_field.setdefault(fact.field, []).append(fact)

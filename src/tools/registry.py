@@ -67,10 +67,16 @@ def run_tool(registry: dict[str, ToolSpec], name: str, raw_args: dict[str, Any] 
 
 
 def _arg_summary(model: type[BaseModel]) -> dict[str, str]:
-    """{argument: 'type - description'} for a prompt; small on purpose."""
+    """{argument: 'type - description'} for a prompt; small on purpose.
+
+    Arguments marked `json_schema_extra={"app_only": True}` are filled by the app (the document the Now card asked
+    for), so the model does not see them.
+    """
     schema = model.model_json_schema()
     summary = {}
     for name, prop in schema.get("properties", {}).items():
+        if prop.get("app_only"):
+            continue
         kind = prop.get("type") or "/".join(item.get("type", "?") for item in prop.get("anyOf", [])) or "value"
         required = name in schema.get("required", [])
         summary[name] = f"{kind}{'' if required else ' (optional)'} - {prop.get('description', '')}".rstrip(" -")

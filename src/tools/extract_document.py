@@ -45,6 +45,9 @@ class ExtractDocumentInput(BaseModel):
     """Tool arguments: which uploaded document, and optionally its type if the user knows it."""
     doc_id: str = Field(description="Id of an uploaded document in the Twin")
     doc_type: str | None = Field(default=None, description="Document type from the procedure, if known")
+    expected_type: str | None = Field(default=None, json_schema_extra={"app_only": True},
+                                      description="The document the user was asked for: used only when the file "
+                                                  "itself shows no document of the procedure")
     pages: list[int] | None = Field(default=None, description="Only these pages of the file (one part of a split file)")
 
 
@@ -159,15 +162,16 @@ def read_part(path: Path, pages: list[TextPage], pack: Pack, segment: Segment, b
 
 def complete_typed(observation: DocumentObservation, pack: Pack, pages: list[TextPage],
                    backend: Backend | None) -> DocumentObservation:
-    """Second pass for values the typed processor left out (not those it found ambiguous).
+    """Second pass for values the typed processor left out, also those it found ambiguous.
 
     The generic reader proposes them with a quote that code finds on the page; they are stored as values the
-    user must confirm, because the typed processor's stricter label checks did not accept them.
+    user must confirm, because the typed processor's stricter label checks did not accept them. Ambiguous values
+    were skipped before, so a policy number printed once with unusual hyphens stayed unread (seen 2026-11-30).
     """
     spec = pack.document(observation.doc_type)
     if spec is None or backend is None:
         return observation
-    have = {fact.from_field for fact in observation.facts} | set(observation.ambiguous_fields)
+    have = {fact.from_field for fact in observation.facts}
     wanted = [extract.source_field() for extract in spec.extracts if extract.source_field() not in have]
     if not wanted:
         return observation
@@ -250,6 +254,19 @@ def find_documents(pages: list[TextPage], pack: Pack, doc_type: str | None, back
     return segment_pages(pages, pack, backend)
 
 
+def read_as_expected(observations: list[DocumentObservation], expected: str | None) -> Segment | None:
+    """The document the plan asked for, when nothing in the file said what it is (else None).
+
+    `expected` comes from the upload box of the Now card. It is only a fallback: the file is recognised first (titles,
+    MRZ, keywords, the models), so another document uploaded there keeps its own type (seen live, 2026-11-30: a
+    passport uploaded in the insurance box was stored as the insurance).
+    """
+    if expected is None or not observations or any(o.doc_type != "unknown" for o in observations):
+        return None
+    pages = sorted({number for observation in observations for number in observation.pages})
+    return Segment(doc_type=expected, pages=pages, how="user")
+
+
 def typed_options(backend: Backend | None) -> dict:
     """Extra arguments of the typed processor: the cloud model and a whole-document budget, or none (local)."""
     if not is_cloud_backend(backend):
@@ -296,7 +313,7 @@ def reading_notes(observations: list[DocumentObservation], transcriber: CloudTra
 
 def extract_file(path: str | Path, pack: Pack, doc_type: str | None = None, backend: Backend | None = None,
                  processor: Callable | None = None, bundle: Callable | None = None,
-                 only_pages: list[int] | None = None) -> ExtractionResult:
+                 only_pages: list[int] | None = None, expected: str | None = None) -> ExtractionResult:
     """Extract one file: find the documents in it, then read each one. Never raises for document or model problems."""
     path = Path(path)
     options = typed_options(backend)
@@ -304,6 +321,8 @@ def extract_file(path: str | Path, pack: Pack, doc_type: str | None = None, back
     typed_pack = any(spec.doc_type in DOCUMENT_SCHEMAS for spec in pack.procedure.documents)
     if doc_type is not None and pack.document(doc_type) is None:
         return ExtractionResult(error=f"Unknown document type {doc_type!r} for procedure {pack.id}")
+    if expected is not None and pack.document(expected) is None:
+        expected = None
     transcriber = CloudTranscriber(backend) if is_cloud_backend(backend) else None
     try:
         read = extract_pages(path, transcriber.read) if transcriber else extract_pages(path)
@@ -318,6 +337,10 @@ def extract_file(path: str | Path, pack: Pack, doc_type: str | None = None, back
             part = [page for page in pages if page.number in segment.pages]
             for observation in read_part(path, part, pack, segment, backend, processor, None if split else bundle, typed_pack):
                 observations.append(look_at_pictures(observation, path, part, pack, backend))
+        fallback = read_as_expected(observations, expected)
+        if fallback is not None:
+            observations = [look_at_pictures(observation, path, pages, pack, backend)
+                            for observation in read_part(path, pages, pack, fallback, backend, processor, bundle, typed_pack)]
     except EXTRACTION_ERRORS as error:
         return ExtractionResult(error=str(error))
     confirm_cloud_readings(observations, read, transcriber)
@@ -339,7 +362,8 @@ def run(args: ExtractDocumentInput, ctx: ToolContext) -> ExtractDocumentOutput:
     document = ctx.store.get_document(ctx.user_id, args.doc_id)
     if document is None or document.status == "deleted":
         raise ToolError(f"No uploaded document {args.doc_id!r}")
-    result = extract_file(document.file_path, pack, args.doc_type, backend=ctx.backend, only_pages=args.pages)
+    result = extract_file(document.file_path, pack, args.doc_type, backend=ctx.backend, only_pages=args.pages,
+                          expected=args.expected_type)
     saved = service.store_extraction(ctx.store, pack, ctx.user_id, args.doc_id, result)
     observations = result.observations or [None]
     rows = [_row(doc, obs) for doc, obs in zip(saved, observations)]
