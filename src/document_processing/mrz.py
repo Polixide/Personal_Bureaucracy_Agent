@@ -129,6 +129,15 @@ def mrz_values(record: MrzRecord) -> dict[str, object]:
     """MRZ values under the standard document field names a pack can list in `extracts`."""
     values: dict[str, object] = {"holder_name": record.holder_name, "document_number": record.document_number,
                                  "nationality": record.nationality}
+    if record.kind == "passport":
+        first, second = (clean_line(line) for line in record.lines[:2])
+        if first.startswith("P") and first[2:5].isalpha():
+            values["passport_issuing_country"] = first[2:5]
+        family, _, given = first[5:].partition("<<")
+        for name, raw in (("family_name", family), ("given_names", given), ("gender", second[20:21])):
+            text = " ".join(raw.replace("<", " ").split())
+            if text:
+                values[name] = text
     if record.birth_date is not None:
         values["birth_date"] = record.birth_date
     if record.expiry_date is not None:

@@ -37,10 +37,10 @@ from src.agent import gate0, orchestrator
 from src.agent.gate1 import build_gate_context
 from src.agent.planner import PlanResult, agent_plan, plan_key
 from src.agent.actions import Suggestion, suggestions
-from src.agent.briefing import (OPEN_PROPOSALS, ORIGIN_WORDS, Briefing, Step, askable_fields, build_briefing,
+from src.agent.briefing import (OPEN_PROPOSALS, ORIGIN_WORDS, Briefing, Step, academic_coverage_guidance, askable_fields, build_briefing,
                                 checklist_rows, count_status, document_status, documents_for, field_question,
                                 in_section, missing_fields, plain_words, readable, user_results, user_sections)
-from src.agent.chat import review_enabled, run_chat
+from src.agent.chat import current_briefing, review_enabled, run_chat
 from src.llm import (USAGE, add_model_arguments, agent_backend, agent_model_label, chosen, document_backend,
                      document_model_label, documents_in_cloud, is_cloud, local_backend, missing_key,
                      model_argument_problem, usage_summary)
@@ -55,7 +55,7 @@ from src.tools.common import ToolContext
 from src.tools.open_links import open_links
 from src.tools.registry import build_registry, run_tool
 from src.twin import service
-from src.twin.facts import FactView
+from src.twin.facts import FactView, source_values
 from src.twin.models import ChatMessage, Event, Fact, ProposedAction, TwinDocument
 from src.twin.store import TwinStore
 
@@ -295,7 +295,8 @@ def open_item_count(briefing: Briefing) -> int:
 
 
 def step_key(step: Step) -> str:
-    return f"{step.kind}:{step.ref}"
+    base = f"{step.kind}:{step.ref}"
+    return f"{base}:{step.source_document}" if step.source_document else base
 
 
 def remaining_steps(steps: list[Step], skipped: list[str]) -> list[Step]:
@@ -304,13 +305,17 @@ def remaining_steps(steps: list[Step], skipped: list[str]) -> list[Step]:
     return kept + [step for step in steps if step_key(step) in skipped]
 
 
-def journey(pack: Pack, results: list[RuleResult]) -> list[tuple[str, str]]:
+def journey(pack: Pack, results: list[RuleResult], values=None) -> list[tuple[str, str]]:
     """The official steps in order with done / now / later (a step is done when its rules pass and so did the one
     before it)."""
     status = {result.rule_id: result.status for result in results}
     states, current_seen = [], False
     for stage in pack.procedure.stages:
         passed = all(status.get(rule_id) == "pass" for rule_id in stage.requires)
+        if stage.required_fields:
+            continue
+        if values is not None and stage.completion_fact:
+            passed = values.get(stage.completion_fact) is True and (passed or stage.completion_fact=="submitted_to_iro")
         if passed and not current_seen:
             states.append((stage.title, "done"))
         elif not current_seen:
@@ -426,7 +431,9 @@ def proposal_preview(proposal: ProposedAction) -> str:
     payload = proposal.payload or {}
     if proposal.tool == "draft_email":
         return (f"**To:** {payload.get('to_name', '')} <{payload.get('to_email', '')}>  \n"
-                f"**Subject:** {payload.get('subject', '')}\n\n{payload.get('body', '')}")
+                f"**Subject:** {payload.get('subject', '')}\n\n{payload.get('body', '')}"
+                + ("\n\nAttachments: " + ", ".join(f"{a['name']} ({a['size']:,} bytes)" for a in payload["attachments"])
+                   if payload.get("attachments") else ""))
     if proposal.tool == "create_ics":
         return f"**Calendar event:** {proposal.title}  \n**Date:** {payload.get('date', '')} (all day)"
     if proposal.tool == "fill_pdf":
@@ -669,11 +676,11 @@ def reset_box(store: TwinStore, user_id: str) -> None:
 
 
 # ------------------------------------------------------------- journey --
-def preparation_rail(pack: Pack, results: list[RuleResult]) -> None:
+def preparation_rail(pack: Pack, results: list[RuleResult], values=None) -> None:
     """Sidebar: the official stages as a numbered rail (done, here, later) and the three shortcuts."""
     rail = st.session_state.get("rail") or st.sidebar
     rows = []
-    for number, (title, state) in enumerate(journey(pack, results), start=1):
+    for number, (title, state) in enumerate(journey(pack, results, values), start=1):
         attributes = ' aria-current="step"' if state == "now" else ' class="pba-done"' if state == "done" else ""
         mark = "✓" if state == "done" else str(number)
         rows.append(f'<li{attributes}><span aria-hidden="true">{mark}</span>{html_text(title)}</li>')
@@ -700,7 +707,7 @@ def case_hero(pack: Pack, results: list[RuleResult], briefing: Briefing, compact
 
     compact: one strip (the other views), so their content starts higher.
     """
-    states = journey(pack, results)
+    states = journey(pack, results, {k: v == "True" for k, v in briefing.known.items()})
     current = next(((number, title) for number, (title, state) in enumerate(states, start=1) if state == "now"), None)
     progress = (f"{briefing.documents_ready} of {briefing.documents_total} documents ready · "
                 f"{briefing.checks_passed} of {briefing.checks_total} requirements met")
@@ -713,7 +720,7 @@ def case_hero(pack: Pack, results: list[RuleResult], briefing: Briefing, compact
         st.caption(pack.procedure.title)
         if current is not None:
             st.markdown(f"**Step {current[0]} of {len(states)} · {current[1]}** · you are here")
-        st.title(briefing.where[:1].upper() + briefing.where[1:] if current is not None
+        st.title(briefing.where[:1].upper() + briefing.where[1:] if current is not None or briefing.official_stage in {"Permit delivery","Completed"}
                  else "Every official step is ready")
         total = max(briefing.documents_total, 1)
         st.progress(briefing.documents_ready / total,
@@ -727,10 +734,38 @@ def view_assistant(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactVie
     plan_side, chat_side = st.columns([2, 3], gap="large")
     with plan_side:
         plan = current_plan(ctx, briefing)
-        steps = remaining_steps(plan.steps, st.session_state.get("skipped", []))
-        now_box(store, ctx, pack, view, steps, plan)
+        scope = (ctx.user_id, pack.id)
+        if st.session_state.get("skip_scope") != scope:
+            st.session_state.update(skip_scope=scope, skipped=[], resumed_step=None)
+        skipped = st.session_state.setdefault("skipped", [])
+        steps = [step for step in plan.steps if step_key(step) not in skipped]
+        if briefing.practice_status:
+            st.success(briefing.practice_status + " Official steps are tracked separately.")
+        resumed = st.session_state.get("resumed_step")
+        if resumed:
+            if resumed[1] == plan_key(briefing, "") and any(step_key(item) == resumed[0] for item in steps):
+                steps.sort(key=lambda item: step_key(item) != resumed[0])
+            else:
+                st.session_state.pop("resumed_step", None)
+        deferred = [step for step in plan.steps if step_key(step) in skipped]
+        if deferred:
+            with st.expander("Deferred steps", expanded=not steps):
+                for item in deferred:
+                    if st.button("Resume: " + item.title, key="resume_" + step_key(item)):
+                        skipped.remove(step_key(item))
+                        st.session_state["resumed_step"] = (step_key(item), plan_key(briefing, ""))
+                        st.rerun()
+        with st.container(border=True, key="next_task"):
+            now_box(store, ctx, pack, view, steps, plan)
+            guided_tools(store, ctx, pack, view, briefing)
         coming_up(steps)
+        with st.expander("Review and edit your information"):
+            case_editor(store, ctx, pack, view, list(view.sources), "case")
         ready_box(store, ctx.user_id)
+        for form in pack.procedure.forms:
+            if form.stage_id and pack.stage(form.stage_id).required_fields and not (steps and steps[0].ref == "ikamet_application_form"):
+                with st.expander(form.title, expanded=bool(steps and steps[0].ref == "ikamet_application_form")):
+                    practice_form(store, ctx, pack, view, form)
         prepare_box(store, ctx, pack, view)
     with chat_side:
         st.markdown("#### :material/chat: Ask about this step")
@@ -758,7 +793,8 @@ def chat_panel(store: TwinStore, ctx: ToolContext, view: FactView | None, openin
             st.markdown(opening)
         for message in history[-CHAT_SHOWN:]:
             chat_bubble(store, ctx.user_id, message, unconfirmed)
-    chosen = st.session_state.pop("pending_prompt", None) or suggestion_buttons(suggestions_)
+    suggestion_buttons(suggestions_)
+    chosen = st.session_state.pop("pending_prompt", None)
     prompt = st.chat_input("Ask, tell me something, or attach a document", key="chat_input",
                            accept_file=True, file_type=UPLOAD_TYPES)
     if chosen:
@@ -771,8 +807,8 @@ def suggestion_buttons(suggestions_: list[str]) -> str | None:
     """One-click questions; returns the clicked one."""
     row = st.container(horizontal=True)
     for number, text in enumerate(suggestions_):
-        if row.button(text, key=f"suggest_{number}", type="tertiary", icon=":material/chat_bubble:"):
-            return text
+        row.button(text, key=f"suggest_{number}", type="tertiary", icon=":material/chat_bubble:",
+                   on_click=ask_in_chat, args=(text,))
     return None
 
 
@@ -941,9 +977,12 @@ def chat_turn(store: TwinStore, ctx: ToolContext, message: str) -> None:
 def read_in_chat(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, content: bytes) -> None:
     """A document attached in the chat: read it, then say in the chat what it gave."""
     store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="user", content=f"📎 {name}", procedure_id=pack.id))
-    documents = read_document(store, ctx, pack, name, content, AUTO_TYPE)
+    message = recognized_practice_message(store, ctx, pack, name, content)
+    if not message:
+        documents = read_document(store, ctx, pack, name, content, AUTO_TYPE)
+        message = reading_summary(pack, name, documents)
     store.add_chat_message(ChatMessage(user_id=ctx.user_id, role="assistant", procedure_id=pack.id,
-                                       content=reading_summary(pack, name, documents)))
+                                       content=message))
 
 
 # ------------------------------------------------------------- now box --
@@ -981,22 +1020,29 @@ def plan_note(plan: PlanResult) -> str:
 def now_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, steps: list[Step],
             plan: PlanResult | None = None) -> None:
     """The ONE next step of the plan, with the control it needs right here, and the agent's reason for it."""
-    with st.container(border=True, key="next_task"):
-        st.markdown("#### :material/bolt: Now: your next step")
-        if plan is not None and plan.summary:
-            st.markdown(f"*{plan.summary}*")
-        if not steps:
-            st.success("Nothing to do right now. Ask the assistant what comes next, or wait for the office.")
-            return
-        step = steps[0]
-        st.caption(f"{KIND_WORDS[step.kind]} · {len(steps)} step{'' if len(steps) == 1 else 's'} left")
-        if step.say:
-            st.markdown(f":material/smart_toy: {step.say}")
-        STEP_VIEWS[step.kind](store, ctx, pack, view, step)
-        if step.why:
-            st.caption(f"Why now: {step.why}")
-        if plan is not None:
-            st.caption(plan_note(plan))
+    st.markdown("#### :material/bolt: Now: your next step")
+    if plan is not None and plan.summary:
+        st.markdown(f"*{plan.summary}*")
+    if not steps and plan and any(step_key(s) in st.session_state.get("skipped", []) for s in plan.steps):
+        st.info("Review the deferred steps above to continue.")
+        return
+    if not steps and plan and pack.field("permit_received") and view.values.get("permit_received") is True:
+        st.success("Your residence permit has been received.")
+        return
+    if not steps:
+        st.success("Nothing to do right now. Ask the assistant what comes next, or wait for the office.")
+        return
+    step = steps[0]
+    st.caption(f"{KIND_WORDS[step.kind]} · {len(steps)} step{'' if len(steps) == 1 else 's'} left")
+    if step.say:
+        st.markdown(f":material/smart_toy: {step.say}")
+    STEP_VIEWS[step.kind](store, ctx, pack, view, step)
+    if step.kind == "confirm":
+        st.button("Review later", key="defer_" + step_key(step), on_click=skip_step, args=(step_key(step),))
+    if step.why:
+        st.caption(f"Why now: {step.why}")
+    if plan is not None:
+        st.caption(plan_note(plan))
 
 
 def decide_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
@@ -1013,16 +1059,63 @@ def decide_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, 
         flash(result.message + (" Open it from 'Ready for you'." if result.status == "executed" else ""),
               "success" if result.status == "executed" else "warning")
         st.rerun()
+    if proposal.tool == "draft_email" and proposal.payload.get("purpose") and buttons.button("Edit draft", key="edit_"+proposal.action_id):
+        token = f"iro_draft_{ctx.user_id}_{pack.id}_{proposal.payload['purpose']}"
+        st.session_state[token] = True
+        st.session_state[token+"_subject"] = proposal.payload["subject"]
+        st.session_state[token+"_body"] = proposal.payload["body"]
+        st.session_state[token+"_edited_files"] = [a["id"] for a in proposal.payload.get("attachments", [])]
+        deny_action(store, ctx.user_id, proposal.action_id)
+        st.rerun()
     if buttons.button("Deny", key=f"deny_{proposal.action_id}"):
         flash(deny_action(store, ctx.user_id, proposal.action_id).message)
         st.rerun()
-    if proposal.requires_stage and buttons.button("Check in sandbox", key=f"check_{proposal.action_id}"):
+    if proposal.requires_stage:
+        last = store.latest_simulation(ctx.user_id, pack.id, proposal.requires_stage)
+        if last:
+            from src.twin.facts import facts_hash
+            if last.facts_hash != facts_hash(view.values) or proposal.payload.get("facts_hash", last.facts_hash) != last.facts_hash:
+                st.warning("The case has changed. Create a fresh draft and check it before approval.")
+                if proposal.tool == "fill_pdf" and buttons.button("Check and prepare a fresh draft", key=f"refresh_{proposal.action_id}"):
+                    check = run_tool(build_registry(), "simulate_submission", {"stage_id":proposal.requires_stage}, ctx, "orchestrator")
+                    if check.ok and check.output.get("accepted"):
+                        fresh = run_tool(build_registry(), "fill_pdf", {"form_id":proposal.payload["form_id"]}, ctx, "orchestrator")
+                        flash("Fresh draft ready for approval." if fresh.ok else fresh.error, "success" if fresh.ok else "warning")
+                    else:
+                        flash(check.output["message"] if check.ok else check.error, "warning")
+                    st.rerun()
+            elif last.accepted:
+                st.success("All required preparation fields passed validation. Approve to generate the practice PDF.")
+            else:
+                st.warning(last.result.get("message", "The sandbox check found unresolved prerequisites."))
+    if proposal.requires_stage and proposal.payload.get("form_id") != "practice_application" and buttons.button("Check in sandbox", key=f"check_{proposal.action_id}"):
         try_stage(store, pack, ctx.user_id, ctx.today, proposal.requires_stage)
 
 
 def confirm_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """A value a model was not sure about (or documents that disagree): the user decides."""
+    if step.ref.startswith("type:"):
+        doc = store.get_document(ctx.user_id, step.ref[5:])
+        if doc and doc.status == "analyzed":
+            st.write("Is this document your " + pack.document(doc.doc_type).description + "?")
+            if st.button("Confirm document type", key="confirm_type_" + doc.doc_id):
+                with store.transaction():
+                    store.save_document(ctx.user_id, doc.model_copy(update={
+                        "observation": {**doc.observation, "type_confirmed": True}}))
+                    store.add_event(Event(user_id=ctx.user_id, procedure_id=pack.id, kind="document_type_confirmed",
+                                          direction="real_to_twin", payload={"doc_id":doc.doc_id, "doc_type":doc.doc_type}))
+                st.rerun()
+            st.button("Review or change document type", on_click=go_to, args=("documents",))
+        return
     if step.ref in view.conflicts:
+        if step.ref == "turkey_address" and view.values.get("address_proof_type") == "off_campus_statement":
+            from src.twin.facts import comparison_key, address_equivalence_token
+            token = address_equivalence_token({comparison_key(v,step.ref) for v in view.conflicts[step.ref]})
+            if token and st.button("Confirm both documents describe the same address"):
+                service.record_statement(store, pack, ctx.user_id, "confirmed_address_pair", token, confirmed=True,
+                                         source_ref="address_review", note="user reviewed equivalent postal formats")
+                service.resolve_conflict(store, pack, ctx.user_id, step.ref, view.conflicts[step.ref][0])
+                st.rerun()
         choice = st.radio(f"Your documents disagree on the {readable(step.ref)}. Which one is right?",
                           [str(value) for value in view.conflicts[step.ref]], key=f"conflict_{step.ref}")
         if st.button("Save my choice", key=f"resolve_{step.ref}", type="primary"):
@@ -1031,12 +1124,26 @@ def confirm_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
         return
     fact = next((fact for fact in view.unconfirmed if fact.field == step.ref), None)
     if fact is not None:
+        if sum(f.source_ref == fact.source_ref for f in view.unconfirmed) > 1 and store.get_document(ctx.user_id, fact.source_ref):
+            st.button("Review these document values together", key="review_group_" + fact.source_ref,
+                      on_click=st.session_state.update, kwargs={"view":"documents", "review_doc":fact.source_ref})
         value_check(store, pack, ctx.user_id, fact)
+        if store.get_document(ctx.user_id, fact.source_ref):
+            st.button("Review this document", key="review_pending_" + str(fact.fact_id),
+                      on_click=st.session_state.update, kwargs={"view":"documents", "review_doc":fact.source_ref})
 
 
 def value_check(store: TwinStore, pack: Pack, user_id: str, fact: Fact) -> None:
     """One value to check: what it is, where it comes from, Yes / Change."""
     document = store.get_document(user_id, fact.source_ref or "") if fact.source_ref else None
+    if fact.field == "holder_name" and document and document.doc_type != "passport_identity_page":
+        for passport in store.list_documents(user_id):
+            if passport.status=="analyzed" and passport.doc_type=="passport_identity_page":
+                reference = source_values(service.twin_view(store,pack,user_id,date.today()), passport.doc_id).get("holder_name")
+                if reference:
+                    st.write("Accepted passport name", reference)
+                    st.caption("Compare the reading below with your passport. Change the secondary document if it was misread.")
+                    break
     origin = f"read from your {document_title(pack, document)}" if document else "you told me in the chat"
     st.markdown(f"{field_question(pack, fact.field)}  \n### {shown_value(pack, fact.field, fact.value)}")
     st.caption(origin + (f" · “{fact.snippet}”" if fact.snippet else ""))
@@ -1046,7 +1153,7 @@ def value_check(store: TwinStore, pack: Pack, user_id: str, fact: Fact) -> None:
         st.rerun()
     with buttons.popover("Change it", icon=":material/edit:"):
         with st.form(f"correct_{fact.fact_id}", border=False):
-            new = field_input(pack, fact.field, f"correct_value_{fact.fact_id}")
+            new = value_input(pack, fact.field, fact.value, f"correct_value_{fact.fact_id}")
             if st.form_submit_button("Save") and new is not None:
                 save_correction(store, pack, user_id, fact, new)
 
@@ -1062,13 +1169,94 @@ def save_correction(store: TwinStore, pack: Pack, user_id: str, fact: Fact, valu
     st.rerun()
 
 
+def case_editor(store, ctx, pack, view, fields, key):
+    # Edit the contributing source. An independent document can still disagree.
+    options = {}
+    for field in fields:
+        for fact in view.sources.get(field, []):
+            if not pack.field(field) or fact.provenance == "derived" or field == "confirmed_address_pair":
+                continue
+            document = store.get_document(ctx.user_id, fact.source_ref)
+            origin = document_title(pack, document) if document else fact.source_ref
+            label = f"{readable(field)} ({origin}, {fact.source_ref})"
+            options[label] = fact
+    if not options:
+        return
+    pick = st.selectbox("Information to correct", list(options), key=f"pick_{key}_{ctx.user_id}_{pack.id}")
+    fact = options[pick]
+    value = source_values(view, fact.source_ref)[fact.field]
+    token = f"{key}_{ctx.user_id}_{pack.id}_{fact.fact_id}"
+    with st.form("case_edit_" + token):
+        updated = value_input(pack, fact.field, value, "case_value_" + token)
+        if st.form_submit_button("Save correction") and updated is not None:
+            try:
+                if store.get_document(ctx.user_id, fact.source_ref):
+                    service.correct_document_field(store, pack, ctx.user_id, fact.source_ref, fact.field, updated)
+                else:
+                    service.record_statement(store, pack, ctx.user_id, fact.field, updated,
+                                             confirmed=True, source_ref=fact.source_ref, note="explicit correction")
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                st.rerun()
+
+
 def fix_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """A requirement that fails (or a recommendation): what it is, its source, and the assistant to ask how."""
     rule = pack.rule(step.ref)
     text = rule_label_by_id(pack, step.ref) + (" (unverified rule)" if rule and rule.status == "unverified" else "")
     st.markdown(f":red[:material/error:] {text}" if step.kind == "fix" else f":orange[:material/lightbulb:] {text}")
     if rule is not None:
-        st.caption("Source: " + source_links(pack, rule.source_ids))
+        if rule.name == "exchange_enrollment_insurance_period":
+            st.caption(academic_coverage_guidance(view.values))
+        with st.expander("Source for this requirement"):
+            st.caption(source_links(pack, rule.source_ids))
+        if "off_campus_addresses_match" in rule.condition.leaf_fields() and view.values.get("off_campus_addresses_match") is False:
+            from src.twin.facts import comparison_key, address_equivalence_token
+            for doc in store.list_documents(ctx.user_id):
+                if doc.status != "analyzed" or doc.doc_type not in {"address_proof_document", "utility_bill"}:
+                    continue
+                value = source_values(view, doc.doc_id).get("turkey_address")
+                if not value:
+                    continue
+                label = "Statement address" if doc.doc_type == "address_proof_document" else "Utility bill address"
+                with st.form("address_review_" + doc.doc_id):
+                    updated = st.text_input(label, value=str(value), key=f"address_{doc.doc_id}_{value}")
+                    if st.form_submit_button("Save " + label.lower()) and updated.strip():
+                        service.correct_document_field(store, pack, ctx.user_id, doc.doc_id, "turkey_address", updated.strip())
+                        st.rerun()
+                with st.popover("Replace " + label.removesuffix(" address").lower(), icon=":material/upload:"):
+                    upload = st.file_uploader("Choose the replacement", type=UPLOAD_TYPES, key="replacement_" + doc.doc_id)
+                    if upload and st.button("Read and replace", key="replace_" + doc.doc_id):
+                        def replace():
+                            # Roll back the intake if it is the same file or a different document type.
+                            with store.transaction():
+                                rows = read_document(store, ctx, pack, upload.name, upload.getvalue(), AUTO_TYPE)
+                                if any(row.doc_id == doc.doc_id for row in rows):
+                                    raise ValueError("Choose a different file to replace this document.")
+                                if not any(row.status == "analyzed" and row.doc_type == doc.doc_type for row in rows):
+                                    raise ValueError("The replacement could not be recognized. Your original document is still active.")
+                                service.delete_document(store, ctx.user_id, pack.id, doc.doc_id)
+                            flash("Replacement saved. Review any values that need confirmation.", "success")
+                        if run_locked(ctx.user_id, "Reading the replacement...", replace):
+                            st.rerun()
+            keys = {comparison_key(source_values(view,d.doc_id)["turkey_address"], "turkey_address")
+                    for d in store.list_documents(ctx.user_id)
+                    if d.status == "analyzed" and d.doc_type in {"address_proof_document","utility_bill"}
+                    and "turkey_address" in source_values(view,d.doc_id)}
+            token = address_equivalence_token(keys)
+            if token and st.button("I checked both documents: these are the same address"):
+                service.record_statement(store, pack, ctx.user_id, "confirmed_address_pair", token, confirmed=True,
+                                         source_ref="address_review", note="user compared both documentary addresses")
+                if view.conflicts.get("turkey_address"):
+                    service.resolve_conflict(store,pack,ctx.user_id,"turkey_address",view.conflicts["turkey_address"][0])
+                st.rerun()
+            st.caption("Compare the address on the statement and the utility bill. Correct a misreading on its own document. If the printed addresses differ, provide matching evidence.")
+        with st.expander("Correct information for this requirement"):
+            from src.agent.briefing import derived_inputs
+            fields = rule.condition.leaf_fields()
+            inputs = [name for field in fields for name in derived_inputs(pack, field)]
+            case_editor(store, ctx, pack, view, list(dict.fromkeys([*fields, *inputs])), step.ref)
     buttons = st.container(horizontal=True)
     buttons.button("Ask the assistant how", key=f"how_{step.ref}", type="primary", on_click=ask_in_chat,
                    args=(f"How do I fix this: {text}?",))
@@ -1085,8 +1273,17 @@ def source_links(pack: Pack, source_ids: list[str]) -> str:
 
 def upload_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """A document to upload, right here (or with + in the chat)."""
+    if step.ref == "ikamet_application_form":
+        form = next((f for f in pack.procedure.forms if f.form_id == "practice_application"), None)
+        if form:
+            practice_form(store, ctx, pack, view, form)
+            st.button("Skip for now", key="defer_application", on_click=skip_step, args=(step_key(step),))
+            return
     spec = pack.document(step.ref)
-    st.markdown(f"**Upload your {spec.description}**")
+    label = spec.description
+    if step.ref == "address_proof_document" and view.values.get("address_proof_type"):
+        label = shown_value(pack, "address_proof_type", view.values["address_proof_type"])
+    st.markdown(f"**Upload your {label}**")
     st.caption(step.detail.replace("It gives:", "It tells me:"))
     uploaded = st.file_uploader("File", type=UPLOAD_TYPES, key=f"upload_{step.ref}", label_visibility="collapsed")
     buttons = st.container(horizontal=True)
@@ -1098,24 +1295,50 @@ def upload_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, 
 def answer_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """One question, with the input that fits it: Yes / No buttons, choice buttons, a date, a number or text."""
     spec = pack.field(step.ref)
+    if step.source_document:
+        fields = pack.document(store.get_document(ctx.user_id, step.source_document).doc_type).review_fields
+        missing = [readable(field) for field in dict.fromkeys([step.ref, *fields]) if field not in view.values]
+        st.caption("Check the printed values on this document: " + ", ".join(missing))
+        st.button("Review this document", key="review_" + step.source_document,
+                  on_click=st.session_state.update, kwargs={"view": "documents", "review_doc": step.source_document})
+    if step.ref == "scans_sent_to_iro" and view.values.get(step.ref) is False:
+        st.caption("Prepare your scans here, or send them yourself and return when ready.")
+        if st.button("I have now sent the scans", key="answer_scans_sent_to_iro_0"):
+            save_answers(store, pack, ctx.user_id, {step.ref: True})
+        return
     st.markdown(f"**{field_question(pack, step.ref)}**")
     if spec.type == "bool" or (spec.choices and len(spec.choices) <= MAX_CHOICE_BUTTONS):
         options = {"Yes": "yes", "No": "no"} if spec.type == "bool" else spec.choices
+        if step.ref == "iro_preverification_confirmed":
+            options = {"IRO confirmed my documents":"yes", "Still waiting":"no", "IRO requested corrections":"corrections"}
         for number, (label, value) in enumerate(options.items()):
             if st.button(label, key=f"answer_{step.ref}_{number}", width="stretch"):
+                if step.ref == "iro_preverification_confirmed":
+                    save_answers(store,pack,ctx.user_id,{"iro_preverification_confirmed":value=="yes",
+                                                         "iro_requested_corrections":value=="corrections"})
+                if step.source_document:
+                    service.correct_document_field(store, pack, ctx.user_id, step.source_document, step.ref, value)
+                    st.rerun()
                 save_answers(store, pack, ctx.user_id, {step.ref: value})
     else:
         with st.form(f"answer_{step.ref}", border=False):
             value = field_input(pack, step.ref, f"answer_value_{step.ref}", label_visibility="collapsed")
             if st.form_submit_button("Save", type="primary") and value is not None:
-                save_answers(store, pack, ctx.user_id, {step.ref: value})
+                if step.source_document:
+                    service.correct_document_field(store, pack, ctx.user_id, step.source_document, step.ref, value)
+                    st.rerun()
+                else:
+                    save_answers(store, pack, ctx.user_id, {step.ref: value})
     st.button("I don't know yet", key=f"skip_{step_key(step)}", on_click=skip_step, args=(step_key(step),),
               type="tertiary")
 
 
 def try_step(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView, step: Step) -> None:
     """Nothing blocks: try the official step in the mock portal first."""
-    st.markdown(f"Nothing blocks **{stage_title(pack, step.ref)}**. Try it in the sandbox, then do it for real.")
+    if pack.stage(step.ref).approved_practice_form:
+        st.caption("Practice application · simulation step 2 of 2")
+    st.markdown(f"**{stage_title(pack, step.ref)}**")
+    st.caption("Run this check locally. Real-world steps require separate evidence.")
     if st.button("Try it in the sandbox", key=f"try_{step.ref}", type="primary", icon=":material/science:"):
         try_stage(store, pack, ctx.user_id, ctx.today, step.ref)
 
@@ -1154,8 +1377,265 @@ def ready_box(store: TwinStore, user_id: str) -> None:
                 row.link_button(label, url, type="primary" if number == 0 else "secondary")
             path = Path(proposal.artifact_path) if proposal.artifact_path else None
             if path is not None and path.is_file():
-                row.download_button("Download", path.read_bytes(), file_name=path.name, key=f"dl_{proposal.action_id}")
+                data = path.read_bytes()
+                row.download_button("Download", data, file_name=path.name, key=f"dl_{proposal.action_id}")
+                if proposal.tool == "draft_email":
+                    st.caption("The .eml is a portable email file. Gmail opens the message text only. Attach files yourself before sending in Gmail.")
+                    if proposal.payload.get("attachments"):
+                        from email import policy
+                        from email.parser import BytesParser
+                        from io import BytesIO
+                        from zipfile import ZipFile
+                        archive = BytesIO()
+                        with ZipFile(archive, "w") as bundle:
+                            for part in BytesParser(policy=policy.default).parsebytes(data).iter_attachments():
+                                bundle.writestr(part.get_filename(), part.get_payload(decode=True))
+                        row.download_button("Download approved attachments", archive.getvalue(),
+                                            file_name="iro-documents.zip", key="zip_"+proposal.action_id)
         st.caption("Gmail and Google Calendar open already filled in: you press Send or Save. The agent never sends.")
+
+
+def practice_form(store, ctx, pack, view, form):
+    if any(d.status == "analyzed" and d.doc_type == "ikamet_application_form" for d in store.list_documents(ctx.user_id)):
+        st.write("Your official application form is already in Documents.")
+        return
+    choice = st.radio("Have you already completed the online application?", ["Yes", "No"], index=None,
+                      key=f"applied_{ctx.user_id}")
+    if choice == "Yes":
+        upload = st.file_uploader("Upload the official application form", type=UPLOAD_TYPES)
+        if upload and st.button("Read official form"):
+            read_upload(store, ctx, pack, upload.name, upload.getvalue(), "ikamet_application_form")
+        return
+    if choice is None:
+        return
+    route = st.radio("How would you like to continue?", ["Official website", "Practice application", "Later"],
+                     index=None, key=f"route_{ctx.user_id}")
+    if route == "Later":
+        planned = None
+        deadline = view.values.get("legal_stay_expiry_date")
+        if deadline and not view.values.get("application_date"):
+            planned = st.date_input("Planned application date (optional)", view.values.get("planned_application_date"),
+                                    key=f"planned_{ctx.user_id}")
+            if planned and planned > deadline:
+                st.warning(f"Your planned date is after the recorded legal-stay deadline of {deadline}.")
+        if st.button("Continue with other documents", key=f"later_{ctx.user_id}"):
+            if planned:
+                service.record_app_value(store, pack, ctx.user_id, "planned_application_date", planned)
+            skip_step("upload:ikamet_application_form")
+            st.rerun()
+        return
+    if route != "Practice application":
+        if route == "Official website":
+            st.link_button("Open the official application website", "https://e-ikamet.goc.gov.tr/")
+            st.caption("Return here with the completed form and choose Yes.")
+        return
+    st.caption("Practice application · simulation step 1 of 2")
+    st.caption("Prepare a practice PDF here. Only you can approve the export.")
+    stage = pack.stage(form.stage_id)
+    # Include the inputs of unresolved prerequisites so a refused check is actionable here.
+    from src.agent.briefing import askable_fields
+    from src.sandbox.mock_world import simulate
+    assessment = simulate(pack, view.values, stage.id)
+    needed = [name for key, names in assessment.unknown.items() if key != "preparation fields" for name in names]
+    failed_inputs = [field for code in assessment.failing if pack.rule(code)
+                     for field in pack.rule(code).condition.leaf_fields()]
+    for start, end in stage.date_order.items():
+        if f"{start} must be on or before {end}" in assessment.failing:
+            failed_inputs.extend([start, end])
+    fields = list(dict.fromkeys([*form.fields.values(), *stage.date_order.values(), *(k for k in stage.date_order if k == "practice_application_date"), *askable_fields(pack, needed, have=set(view.values)),
+                                *askable_fields(pack, failed_inputs)]))
+    from src.twin.facts import facts_hash
+    signature = facts_hash({name:view.values.get(name) for name in fields})
+    with st.form(f"practice_{ctx.user_id}"):
+        edits = {}
+        for name in fields:
+            if name == "holder_name":
+                continue
+            if name == "practice_acknowledged":
+                checked = st.checkbox(pack.field(name).question, value=view.values.get(name) is True,
+                                      key=f"ack_{ctx.user_id}_{signature}")
+                if checked != view.values.get(name):
+                    edits[name] = checked
+                continue
+            current = view.values.get(name)
+            if name == "practice_application_date" and current is None:
+                current = ctx.today
+            if name == "legal_stay_expiry_date" and name in view.derived:
+                st.caption("Calculated from the recorded entry and exemption allowance. Correct this date if prior stays or visa conditions change your remaining time.")
+            if name == "legal_stay_expiry_date" and current is None:
+                from src.agent.briefing import derived_inputs
+                missing = [readable(n) for n in derived_inputs(pack,name) if n not in view.values]
+                st.caption("Confirm the legal-stay deadline from your visa or exemption evidence."
+                           + (" Missing inputs: " + ", ".join(missing) if missing else ""))
+            if current is None and name == "permit_type" and name not in view.conflicts:
+                st.caption("Suggested for this practice application: short-term. Check before saving.")
+                current = "short_term"
+            value = value_input(pack, name, current, f"practice_{ctx.user_id}_{name}_{signature}")
+            if value is not None and value != view.values.get(name):
+                edits[name] = value
+        save = st.form_submit_button("Save and check practice application")
+    if save:
+        try:
+            given = edits.get("given_names",view.values.get("given_names"))
+            family = edits.get("family_name",view.values.get("family_name"))
+            prior_name = view.sources.get("holder_name", [])
+            if (given and family and "holder_name" not in view.conflicts
+                    and all(f.source_ref == "app" for f in prior_name)):
+                edits["holder_name"] = f"{given} {family}"
+            with store.transaction():
+                for name, value in edits.items():
+                    service.record_app_value(store, pack, ctx.user_id, name, value)
+            check = run_tool(build_registry(), "simulate_submission", {"stage_id":stage.id}, ctx, "orchestrator")
+            if not check.ok:
+                raise ValueError(check.error)
+            outcome = simulate(pack, ctx.view().values, stage.id)
+            if outcome.accepted:
+                result = run_tool(build_registry(), "fill_pdf", {"form_id":form.form_id}, ctx, "orchestrator")
+                flash("Practice application ready for your approval." if result.ok else result.error,
+                      "success" if result.ok else "error")
+            else:
+                flash("Check the following before retrying:\n" + "\n".join(sandbox_lines(pack, outcome)), "warning")
+        except ValueError as error:
+            flash(str(error), "warning")
+        st.rerun()
+
+
+def iro_draft_controls(store, ctx, pack, view, purpose, proposals):
+    from src.tools.draft_email import attachment_inventory, iro_message
+    token = f"iro_draft_{ctx.user_id}_{pack.id}_{purpose}"
+    matches = [p for p in proposals if p.tool == "draft_email" and p.payload.get("purpose") == purpose]
+    if any(p.status in OPEN_PROPOSALS for p in matches):
+        return
+    label = "Prepare an e-mail with my documents" if purpose == "scans" else "Prepare an e-mail to IRO"
+    if not st.session_state.get(token):
+        if any(p.status == "executed" for p in matches):
+            st.caption("Your approved e-mail is available in Ready for you.")
+            label = "Prepare a revised e-mail"
+        st.button(label, key=token+"_open", type="primary" if purpose=="scans" else "secondary",
+                  on_click=st.session_state.update, kwargs={token: True})
+        return
+    contact = next(c for c in pack.procedure.contacts if c.role == "IRO")
+    subject, body = iro_message(purpose, view.values)
+    if purpose == "clarification":
+        subject = "Clarification about my first residence permit file"
+        body = body.replace("whether any corrections or additional documents are required for my file",
+                            "how to resolve the outstanding requirement in my file")
+    st.write(f"To: {contact.name} <{contact.email}>")
+    subject = st.text_input("Subject", subject, key=token+"_subject")
+    body = st.text_area("Message", body, key=token+"_body")
+    selected = []
+    if purpose == "scans":
+        choices, kinds, problems = attachment_inventory(store, pack, ctx.user_id, view.values)
+        items = {item["id"]: item for item in choices}
+        selected = st.multiselect("Original files to include", list(items), default=[i for i in st.session_state.get(token+"_edited_files", items) if i in items],
+            format_func=lambda i: items[i]["name"], key=token+"_files")
+        included = {kind for i in selected for kind in items[i]["types"]}
+        st.caption(f"{len(selected)} attachments · {sum(items[i]['size'] for i in selected):,} bytes")
+        missing = [label for kind, label in kinds.items() if kind not in included]
+        if missing:
+            st.warning("Missing from this draft: " + ", ".join(missing))
+        for problem in problems:
+            st.warning(problem)
+        st.button("Manage or replace uploaded documents", on_click=go_to, args=("documents",))
+    if st.button("Review draft for approval", key=token+"_review"):
+        result = run_tool(build_registry(), "draft_email", {"to_role": "IRO", "purpose": purpose, "subject": subject,
+                          "body": body, "attachment_ids": selected}, ctx, "orchestrator")
+        if result.ok:
+            st.session_state.pop(token, None)
+            st.rerun()
+        st.warning(result.error)
+    if st.button("Cancel draft", key=token+"_cancel"):
+        st.session_state.pop(token, None)
+        st.rerun()
+
+
+def guided_tools(store, ctx, pack, view, briefing):
+    if not pack.field("permit_received"):
+        return
+    values = view.values
+    proposals = [p for p in store.list_proposals(ctx.user_id) if p.procedure_id == pack.id]
+    if briefing.official_stage == "Completed":
+        st.success("You reported physical submission and receipt of your permit.")
+        outstanding = briefing.problems + briefing.advice
+        if outstanding:
+            st.caption("Outstanding checks: " + "; ".join(item.description for item in outstanding[:3]))
+        st.caption("The full assessment remains available in Checks & details.")
+        return
+    step = briefing.official_stage
+    purpose = None
+    checklist = ", ".join(d.label for d in briefing.documents if not d.optional or d.status == "complete")
+    if step == pack.stage("iro_preverification").title:
+        if not values.get("scans_sent_to_iro"):
+            if values.get("scans_sent_to_iro") is False:
+                purpose = "scans"
+        else:
+            purpose = "review"
+            if values.get("iro_requested_corrections"):
+                st.button("Review documents requested by IRO", on_click=go_to, args=("documents",))
+    elif step == pack.stage("iro_submission").title:
+        unresolved = [r for r in pack.stage("iro_submission").requires if briefing.rule_status.get(r)!="pass"]
+        if unresolved:
+            checks = {"R023": "Check the GI number, online registration, IRO confirmation and complete document file.",
+                      "R024": "Check today against the start and end dates in the current IRO submission notice.",
+                      "R025": "Check that the printed form belongs to the submission window IRO currently accepts.",
+                      "R026": "Review the missing documents in your file."}
+            if "R023" in unresolved:
+                items = {"online_application_completed":"online registration", "iro_preverification_confirmed":"IRO confirmation",
+                         "gi_number_present":"the GI number on your form", "all_core_documents_present":"your core document file"}
+                unchecked = [items[f] for f in pack.rule("R023").condition.leaf_fields()
+                             if f in items and values.get(f) is not True]
+                if unchecked:
+                    checks["R023"] = "Check " + ", ".join(unchecked) + "."
+            for rule_id in unresolved:
+                st.warning(("Still to verify: " if briefing.rule_status.get(rule_id) == "unknown" else "Needs correction: ")
+                           + checks.get(rule_id, pack.rule(rule_id).description))
+            with st.expander("Review submission information"):
+                for field in ("gi_number_present", "iro_window_start", "iro_window_end",
+                              "application_form_window_id", "current_iro_window_id"):
+                    if not any(field in pack.rule(r).condition.leaf_fields() for r in unresolved):
+                        continue
+                    with st.form("submission_check_" + field):
+                        value = field_input(pack, field, "submission_input_" + field)
+                        if st.form_submit_button("Save " + readable(field)) and value is not None:
+                            save_answers(store, pack, ctx.user_id, {field: value})
+                st.caption("Use the current IRO notice for window information. Report physical handover only after it happens.")
+        if not values.get("submission_arranged"):
+            purpose = "appointment"
+        st.link_button("Book the IRO submission appointment", "https://calendly.com/irolegalsabanci/legal-procedures")
+        if values.get("submission_arranged"):
+            st.caption("Bring your physical file on the agreed date: " + checklist + ". Follow IRO’s instructions about originals.")
+            with st.form("appointment_date"):
+                day = st.date_input("Agreed appointment date (optional)", values.get("submission_appointment_date"))
+                if st.form_submit_button("Save appointment date") and day:
+                    save_answers(store,pack,ctx.user_id,{"submission_appointment_date":day})
+    elif step == "Permit delivery":
+        purpose = "delivery"
+        st.link_button("Check official application status","https://e-ikamet.goc.gov.tr/Ikamet/DevamEdenBasvuruGiris")
+    elif briefing.problems:
+        purpose = "clarification"
+    if purpose:
+        iro_draft_controls(store, ctx, pack, view, purpose, proposals)
+    dismissed = {(event.payload.get("field"), event.payload.get("date"))
+                 for event in store.list_events(ctx.user_id, kind="reminder_dismissed")
+                 if event.procedure_id == pack.id}
+    for field in ("legal_stay_expiry_date","submission_appointment_date"):
+        day = values.get(field)
+        if not isinstance(day,date) or day < ctx.today:
+            continue
+        marker = f"reminder_{ctx.user_id}_{pack.id}_{field}_{day}"
+        if (field, day.isoformat()) in dismissed or any(p.tool=="create_ics" and p.payload.get("date_field")==field
+                and p.payload.get("date")==day.isoformat() and p.status in {"proposed","executed","denied"} for p in proposals):
+            continue
+        title = "Legal stay deadline" if field=="legal_stay_expiry_date" else "IRO submission appointment"
+        st.caption(f"{title}: {day} · " + ("calculated from your accepted case inputs" if field in view.derived else "recorded in your case"))
+        if st.button("Prepare calendar reminder",key=marker+"_add"):
+            result=run_tool(build_registry(),"create_ics",{"date_field":field,"title":title,"description":title},ctx,"orchestrator")
+            flash("Calendar proposal ready for review." if result.ok else result.error)
+            st.rerun()
+        if st.button("Dismiss reminder suggestion", key=marker+"_hide"):
+            store.add_event(Event(user_id=ctx.user_id, procedure_id=pack.id, kind="reminder_dismissed",
+                                  direction="internal", payload={"field": field, "date": day.isoformat()}))
+            st.rerun()
 
 
 def prepare_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView) -> None:
@@ -1284,7 +1764,8 @@ def view_documents(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactVie
     with left:
         st.markdown("#### Upload or review a document")
         upload_form(store, ctx, pack)
-        for spec in specs:
+        focus = st.session_state.get("review_doc")
+        for spec in sorted(specs, key=lambda s: not any(d.doc_id == focus and d.doc_type == s.doc_type for d in documents)):
             mine = [d for d in documents if d.doc_type == spec.doc_type]
             if mine:
                 document_row(store, ctx, pack, view, spec, mine)
@@ -1342,22 +1823,63 @@ def document_body(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView
                                             FOUND_BY.get(observation.get("found_by", ""), "")) if part))
     if document.processing_error:
         st.error(friendly_error(document.processing_error))
-    known = [(readable(field).capitalize(), shown_value(pack, field, fact.value)) for field, facts in sorted(view.sources.items())
-             for fact in facts if fact.source_ref == document.doc_id]
+    editable = document_values(pack, view, document)
+    known = [(readable(field).capitalize(), shown_value(pack, field, value))
+             for field, value in sorted(source_values(view, document.doc_id).items()) if field in editable]
     if known:
         st.html('<dl class="pba-values">' + "".join(f"<div><dt>{html_text(name)}</dt><dd>{html_text(str(value))}</dd></div>"
                                                      for name, value in known) + "</dl>")
-    for fact in [fact for fact in view.unconfirmed if fact.source_ref == document.doc_id]:
+    pending = [fact for fact in view.unconfirmed if fact.source_ref == document.doc_id and (
+            fact.field in editable or (fact.field.endswith("_present") and fact.value is not True))]
+    for fact in pending:
         text, button = st.columns([4, 1], vertical_alignment="center")
         text.markdown(f":orange[:material/rate_review:] {readable(fact.field)}: "
                       f"**{shown_value(pack, fact.field, fact.value)}** (please check)")
         if button.button("Confirm", key=f"confirm_doc_{fact.fact_id}"):
             store.confirm_fact(ctx.user_id, fact.fact_id)
             st.rerun()
+    eligible = bulk_candidates(pack, view, document, pending)
+    if eligible:
+        # Key the acknowledgement to the exact set displayed on this render.
+        ids = tuple(f.fact_id for f in eligible)
+        if st.button("Confirm all values", key=f"bulk_{document.doc_id}_{ids}",
+                     help="Confirm the eligible displayed values together. Conflicting values need individual review."):
+            with store.transaction():
+                fresh = ctx.view()
+                current = [f for f in fresh.unconfirmed if f.fact_id in ids]
+                if {f.fact_id for f in bulk_candidates(pack, fresh, document, current)} == set(ids):
+                    for fact_id in ids:
+                        store.confirm_fact(ctx.user_id, fact_id)
+            st.rerun()
     for note in observation.get("notes", [])[:2] + [friendly_issue(i) for i in observation.get("issues", [])[:2]]:
         st.caption(f":material/info: {note}")
     edit_values_box(store, ctx, pack, view, document)
     document_tools(store, ctx, pack, document)
+
+
+def bulk_candidates(pack, view, document, displayed):
+    from src.twin.facts import comparison_key
+    observation = document.observation or {}
+    if (document.status != "analyzed" or document.processing_error or observation.get("issues")
+            or observation.get("ambiguous_fields") or observation.get("found_by") in {"user", "vision", "", None}):
+        return []
+    eligible = []
+    from src.pack import coerce_fact
+    for fact in displayed:
+        if fact.source_ref != document.doc_id or fact.provenance != "document":
+            continue
+        try:
+            typed = coerce_fact(pack, fact.field, fact.value)
+        except (TypeError, ValueError):
+            continue
+        if typed != fact.value:
+            continue
+        others = [*view.sources.get(fact.field, []), *(f for f in view.unconfirmed if f.field == fact.field)]
+        if (fact.value is not None and str(fact.value).strip() and fact.field not in view.conflicts
+                and all(comparison_key(f.value, fact.field) == comparison_key(fact.value, fact.field)
+                        for f in others)):
+            eligible.append(fact)
+    return eligible
 
 
 def file_label(file_path: str) -> str:
@@ -1370,13 +1892,15 @@ def document_values(pack: Pack, view: FactView, document: TwinDocument) -> dict[
     """field -> the value this document gives now (the user's correction, else what was read; None = not read)."""
     spec = pack.document(document.doc_type or "")
     current: dict[str, object] = {extract.field: None for extract in spec.extracts} if spec else {}
-    for facts in view.sources.values():
-        for fact in facts:
-            if fact.source_ref == document.doc_id and fact.field in current:
-                current[fact.field] = fact.value
+    current.update({k: v for k, v in source_values(view, document.doc_id).items() if k in current})
     for fact in view.unconfirmed:
         if fact.source_ref == document.doc_id and fact.field in current and current[fact.field] is None:
             current[fact.field] = fact.value
+    for field in list(current):
+        if field.endswith("_present") or (field == "passport_or_foreign_id" and document.doc_type == "health_insurance_certificate"):
+            current.pop(field)
+    if document.doc_type == "passport_identity_page" and current.get("given_names") and current.get("family_name"):
+        current.pop("holder_name", None)
     return current
 
 
@@ -1388,7 +1912,13 @@ def edit_values_box(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactVi
     current = document_values(pack, view, document)
     if not current:
         return
-    with st.expander("Edit the values of this document", icon=":material/edit:"):
+    version_key = f"edit_version_{document.doc_id}"
+    version = (ctx.user_id, repr(current))
+    if st.session_state.get(version_key) != version:
+        for field in current:
+            st.session_state.pop(f"edit_{document.doc_id}_{field}", None)
+        st.session_state[version_key] = version
+    with st.expander("Edit the values of this document", expanded=st.session_state.get("review_doc") == document.doc_id, icon=":material/edit:"):
         with st.form(f"edit_{document.doc_id}", border=False):
             typed = {field: value_input(pack, field, value, f"edit_{document.doc_id}_{field}")
                      for field, value in current.items()}
@@ -1454,12 +1984,36 @@ def document_tools(store: TwinStore, ctx: ToolContext, pack: Pack, document: Twi
             st.rerun()
 
 
+def recognized_practice_message(store, ctx, pack, name, content):
+    if Path(name).suffix.casefold() != ".pdf":
+        return None
+    for proposal in store.list_proposals(ctx.user_id):
+        if (proposal.procedure_id != pack.id or proposal.status != "executed" or
+                proposal.payload.get("form_id") != "practice_application" or not proposal.artifact_path):
+            continue
+        artifact = Path(proposal.artifact_path)
+        if artifact.is_file() and artifact.stat().st_size == len(content) and artifact.read_bytes() == content:
+            refused = gate0.check_upload(name, content)
+            if refused:
+                raise ValueError(refused[0].message)
+            return "Recognized your approved practice PDF. It is available in Ready for you. The official application still needs separate evidence."
+    return None
+
+
 def read_upload(store: TwinStore, ctx: ToolContext, pack: Pack, name: str, content: bytes, doc_type: str) -> None:
     """Read an upload under the profile lock and say what it gave."""
     def work() -> None:
-        documents = read_document(store, ctx, pack, name, content, doc_type)
+        message = recognized_practice_message(store, ctx, pack, name, content)
+        if message:
+            flash(message)
+            return
+        documents = read_document(store, ctx, pack, name, content, AUTO_TYPE)
         rejected = [document for document in documents if document.status == "rejected"]
-        flash(reading_summary(pack, name, documents), "error" if rejected else "success")
+        message = reading_summary(pack, name, documents)
+        if pack.document(doc_type) and not any(d.doc_type == doc_type and d.status == "analyzed" for d in documents):
+            flash(message + " The requested document is still needed.", "warning")
+        else:
+            flash(message, "error" if rejected else "success")
 
     if run_locked(ctx.user_id, "Reading the document...", work):
         st.rerun()
@@ -1577,7 +2131,7 @@ def view_details(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
     """For examiners and developers: requirements, sandbox, how it works, the last answer, history, Twin, sources."""
     tabs = st.tabs(["Requirements", "Sandbox", "How it works", "Last answer", "History", "Twin", "Knowledge base"])
     with tabs[0]:
-        requirements_overview(pack, results)
+        requirements_overview(pack, results, view)
     with tabs[1]:
         sandbox_box(store, pack, ctx.user_id, ctx.today)
         outcome_box(store, pack, ctx.user_id)
@@ -1604,7 +2158,7 @@ def view_details(store: TwinStore, ctx: ToolContext, pack: Pack, view: FactView,
         knowledge_box(store, pack)
 
 
-def requirements_overview(pack: Pack, results: list[RuleResult]) -> None:
+def requirements_overview(pack: Pack, results: list[RuleResult], view: FactView) -> None:
     """Every requirement per section, with its status, what it waits for and the official sources."""
     mine = user_results(pack, results)
     counts = count_status(mine)
@@ -1617,6 +2171,8 @@ def requirements_overview(pack: Pack, results: list[RuleResult]) -> None:
                     + (" · :gray[later step]" if section.later else ""))
         for result in section_results:
             st.markdown(rule_line(result))
+            if result.status == "fail" and pack.rule(result.rule_id).name == "exchange_enrollment_insurance_period":
+                st.caption(academic_coverage_guidance(view.values))
     st.markdown("**Official sources**")
     for source in pack.sources:
         st.markdown(f"- [{source.title}]({source.url}) :gray[· {source.organization or source.authority} · "
@@ -1625,13 +2181,13 @@ def requirements_overview(pack: Pack, results: list[RuleResult]) -> None:
 
 def sandbox_box(store: TwinStore, pack: Pack, user_id: str, today: date) -> None:
     """The mock world: applies the step's rules to what the Twin knows. Nothing is submitted."""
-    labels = {stage.id: stage.title for stage in pack.procedure.stages}
+    labels = {stage.id: stage.title for stage in pack.procedure.stages if not stage.required_fields}
     if not labels:
         st.caption("This procedure has no official step to try.")
         return
-    st.caption("A mock portal checks an official step against the rules and your facts. Nothing is submitted.")
+    st.caption("Optional readiness check against your real case. Official evidence may still be missing after practice. This check does not advance your procedure.")
     stage_id = st.selectbox("Step", list(labels), format_func=labels.get, label_visibility="collapsed")
-    if st.button("Try this step", icon=":material/science:"):
+    if st.button("Check official readiness", icon=":material/science:"):
         try_stage(store, pack, user_id, today, stage_id)
 
 
@@ -1651,11 +2207,19 @@ def outcome_box(store: TwinStore, pack: Pack, user_id: str) -> None:
     with st.expander("Something happened outside, or a value is wrong? Tell the Twin", icon=":material/campaign:"):
         labels = {field.name: readable(field.name) for field in pack.procedure.fields}
         with st.form("outcome", clear_on_submit=True):
+            correction = st.checkbox("Correct a previously recorded case value")
             description = st.text_input("What happened?", placeholder="The office confirmed my documents")
             field = st.selectbox("Which fact changes?", list(labels), format_func=labels.get)
             raw = st.text_input("New value (dates as YYYY-MM-DD, yes or no for questions)")
             if st.form_submit_button("Save") and description.strip() and raw.strip():
-                service.record_outcome(store, pack, user_id, "user_report", description.strip(), {field: raw.strip()})
+                try:
+                    if correction:
+                        service.resolve_conflict(store, pack, user_id, field, raw.strip())
+                    else:
+                        service.record_outcome(store, pack, user_id, "user_report", description.strip(), {field:raw.strip()})
+                except ValueError as error:
+                    st.error(str(error))
+                    return
                 flash("Saved. The Twin and the requirements are updated.", "success")
                 st.rerun()
 
@@ -1758,6 +2322,10 @@ def no_procedure_page(store: TwinStore, ctx: ToolContext) -> None:
         st.title("What do you want to do?")
         st.write("Tell me your goal in your own words: I find the procedure, tell you what to upload, read your "
                  "documents and guide you step by step.")
+    for pack in ctx.packs.values():
+        if st.button(pack_label(pack), key=f"home_{pack.id}"):
+            store.set_active_procedure(ctx.user_id, pack.id)
+            st.rerun()
     chat_panel(store, ctx, None, WELCOME, FIRST_SUGGESTIONS, height=WELCOME_CHAT_HEIGHT)
     st.caption("Procedures with a full checklist: " + "; ".join(pack_label(p) for p in ctx.packs.values())
                + ". For anything else the assistant answers from official pages, without checking your documents.")
@@ -1767,8 +2335,8 @@ def procedure_page(store: TwinStore, ctx: ToolContext, pack: Pack) -> None:
     """The journey on top, then the chosen view."""
     view = ctx.view()
     results = evaluate_rules(pack, view.fact_map())
-    briefing = build_briefing(pack, store.list_documents(ctx.user_id), store.list_proposals(ctx.user_id), view, results)
-    preparation_rail(pack, results)
+    briefing = current_briefing(ctx, view, results)
+    preparation_rail(pack, results, view.values)
     chosen = st.segmented_control("View", list(VIEWS), format_func=VIEWS.get, key="view",
                                   default=None if "view" in st.session_state else "assistant",
                                   label_visibility="collapsed") or "assistant"

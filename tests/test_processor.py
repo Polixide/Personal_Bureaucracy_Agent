@@ -814,3 +814,107 @@ def test_document_llm_diagnostics_are_present_without_verbose_content(tmp_path,c
     assert captured.err.count(" started")==2 and captured.err.count(" success elapsed=")==2
     assert "PRIVATE" not in captured.err and "[document-debug]" not in captured.err
     assert captured.out==""
+
+def test_policy_summary_survives_contract_appendix(tmp_path):
+    pages = ["Health Insurance Certificate\nPolicy: TEST-312\nCoverage start date: 2026-10-01\nCoverage end date: 2027-09-30"]
+    results = []
+    for count in (1,16):
+        path = tmp_path / f"test-{count}.pdf"
+        with pymupdf.open() as pdf:
+            for line in pages + ["Insurance policy terms and conditions. Premium payment: 2026-07-01"]*(count-1):
+                pdf.new_page().insert_text((50,50),line)
+            pdf.save(path)
+        with patch("src.document_processing.processor.Client") as client:
+            client.return_value.chat.side_effect = [response({"document_type":"health_insurance_certificate"}),response({})]
+            info = process_document(path)
+            results.append((info.coverage_start_date,info.coverage_end_date,info.source_pages.get("coverage_end_date")))
+    assert results == [(date(2026,10,1),date(2027,9,30),1)]*2
+
+@pytest.mark.parametrize("issued,expected",[("2024-05-10",date(2024,5,10)),("",None)])
+def test_passport_issue_date_is_label_grounded(tmp_path,issued,expected):
+    info,_=process_text(tmp_path,"Passport identity page\nPassport number: SYN123\nDate of issue: "+issued+"\nExpiry date: 2030-06-01","passport_identity_page",{})
+    assert info.passport_issue_date==expected
+
+def test_conflicting_passport_issue_dates_stay_unresolved(tmp_path):
+    info,_=process_text(tmp_path,"Passport identity page\nPassport number: SYN123\nDate of issue: 2024-05-10\nDate of issue: 2023-05-10\nExpiry date: 2030-06-01","passport_identity_page",{})
+    assert info.passport_issue_date is None
+    assert "passport_issue_date" in info.ambiguous_fields
+
+@pytest.mark.parametrize("raw,expected",[("17 FEB/FEB 2025","2025-02-17"),("17 ŞUB/Feb 2025","2025-02-17"),("31 Şubat 2025",None),("17 MAR/FEB 2025",None)])
+def test_printed_passport_month(raw,expected):
+    from src.document_processing.evidence import normalized_date
+    assert normalized_date(raw)==expected
+
+def test_policy_dates_on_separate_pages(tmp_path):
+    path=tmp_path/"policy.pdf"
+    with pymupdf.open() as doc:
+        for text in ["Health Insurance Certificate\\nCoverage start date: 2026-10-01",
+                     *(["Insurance conditions."]*12),"Coverage end date: 2027-09-30"]:
+            doc.new_page().insert_text((50,50),text.replace("\\n","\n"))
+        doc.save(path)
+    with patch("src.document_processing.processor.Client") as client:
+        client.return_value.chat.side_effect=[response({"document_type":"health_insurance_certificate"}),response({})]
+        info=process_document(path)
+    assert info.coverage_start_date==date(2026,10,1) and info.source_pages["coverage_start_date"]==1
+    assert info.coverage_end_date==date(2027,9,30) and info.source_pages["coverage_end_date"]==14
+
+def test_bilingual_student_holder_label(tmp_path):
+    info,_=process_text(tmp_path,"Student Certificate\nİsim / Name\n: Example Student",
+                        "student_enrollment_certificate",{})
+    assert info.holder_name=="Example Student"
+    assert info.source_pages["holder_name"]==1
+
+def test_insurance_model_page_does_not_hide_independent_evidence_in_twin(tmp_path):
+    from src.pack import load_pack
+    from src.tools.extract_document import extract_file
+    path=tmp_path/"policy.txt"
+    path.write_text("Health Insurance Certificate\nCoverage start date: 2026-10-01",encoding="utf8")
+    with patch("src.document_processing.processor.Client") as client:
+        client.return_value.chat.return_value=response({"source_pages":{"coverage_start_date":99}})
+        obs=extract_file(path,load_pack("ikamet_first"),doc_type="health_insurance_certificate").observations[0]
+    assert obs.grounded["coverage_start_date"].page==1
+    assert any(f.field=="insurance_start_date" and str(f.value)=="2026-10-01" for f in obs.facts)
+
+def test_printed_application_date_is_a_typed_observation_pending_confirmation():
+    from src.tools.extract_document import complete_typed
+    from src.document_processing.observations import DocumentObservation
+    from src.pack import load_pack
+    pages = [TextPage(2, "Application date: 2026-10-17\\nhttps://e-ikamet.goc.gov.tr/".replace("\\n","\n"))]
+    obs = complete_typed(DocumentObservation(doc_type="ikamet_application_form"), load_pack("ikamet_first"), pages, None)
+    facts = {f.field:f for f in obs.facts}
+    assert facts["application_date"].value == date(2026,10,17)
+    assert facts["application_date"].page == 2 and facts["application_channel"].requires_confirmation
+    assert "online_application_completed" not in facts
+
+
+def test_registration_date_bilingual_form_keeps_appointment_separate():
+    from src.tools.extract_document import complete_typed
+    from src.document_processing.observations import DocumentObservation
+    from src.pack import load_pack
+    page = TextPage(3, "Declaration for Short Term Residence Permit Registration Form\n"
+                       "Appointment date: 2026-12-17\nKayıt Tarihi\n(Date of Registration)\n17.10.2026")
+    obs = complete_typed(DocumentObservation(doc_type="ikamet_application_form"),load_pack("ikamet_first"),[page],None)
+    facts = {f.field:f for f in obs.facts}
+    assert facts["application_date"].value == date(2026,10,17)
+    assert facts["application_date"].page == 3 and "17.10.2026" in facts["application_date"].snippet
+    assert facts["application_channel"].page == 3
+
+
+def test_registration_from_pdf_flows_through_reader(tmp_path):
+    import pymupdf
+    from src.tools.extract_document import extract_file
+    from src.pack import load_pack
+    path = tmp_path/"synthetic-official.pdf"
+    with pymupdf.open() as pdf:
+        page=pdf.new_page()
+        page.insert_text((40,50),"Declaration for Short Term Residence Permit Registration Form\n"
+                         "Date of Registration: 17.10.2026\nAppointment date: 22.11.2026")
+        pdf.save(path)
+    with patch("src.document_processing.processor.Client") as client:
+        client.return_value.chat.side_effect=[response({"document_type":"ikamet_application_form"}),response({})]
+        result=extract_file(path,load_pack("ikamet_first"))
+    [obs]=result.observations
+    assert obs.doc_type=="ikamet_application_form"
+    facts={f.field:f for f in obs.facts}
+    assert facts["application_date"].page==1 and facts["application_date"].value==date(2026,10,17)
+    assert facts["application_channel"].value=="https://e-ikamet.goc.gov.tr/"

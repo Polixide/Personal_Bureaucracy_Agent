@@ -43,6 +43,8 @@ class FieldSpec(StrictModel):
     name: str
     type: FieldType
     question: str = ""
+    ask_after: str = ""
+    alternative_document: str = ""
     aliases: dict[str, str] = Field(default_factory=dict)
     ask: Literal["now", "later", "never"] = "now"
     choices: dict[str, str] = Field(default_factory=dict)
@@ -57,6 +59,8 @@ class ExtractSpec(StrictModel):
     field: str
     from_field: str = ""
     requires_confirmation: bool = False
+    heading_values: dict[str, str] = Field(default_factory=dict)
+    phrase_groups: dict[str, list[str]] = Field(default_factory=dict)
     lines: int = 1
 
     def source_field(self) -> str:
@@ -68,6 +72,7 @@ class DocumentSpec(StrictModel):
     """A document the user can upload and the facts it provides."""
     doc_type: str
     description: str
+    review_fields: list[str] = Field(default_factory=list)
     extracts: list[ExtractSpec]
     # Phrases printed on this document (any language, compared without accents or case), read by code to tell
     # which pages of an upload are which document (src/document_processing/segment.py).
@@ -108,6 +113,10 @@ class Stage(StrictModel):
     id: str
     title: str
     requires: list[str] = Field(default_factory=list)
+    required_fields: list[str] = Field(default_factory=list)
+    completion_fact: str = ""
+    approved_practice_form: str = ""
+    date_order: dict[str, str] = Field(default_factory=dict)
 
 
 class DerivedField(StrictModel):
@@ -125,11 +134,14 @@ class DerivedField(StrictModel):
     """
     field: str
     op: Literal["months_between", "true_if_all", "false_if_all", "document_complete", "today", "missing_documents",
-                "documents_complete", "add_days", "lookup"]
+                "documents_complete", "add_days", "lookup", "matching_document_values"]
     args: list[str] = Field(default_factory=list)
     doc_type: str = ""
     required: list[str] = Field(default_factory=list)
     doc_types: list[str] = Field(default_factory=list)
+    alternative_required: list[str] = Field(default_factory=list)
+    skip_if_true: str = ""
+    extra_doc_by_choice: dict[str, dict[str, str]] = Field(default_factory=dict)
     table: str = ""
 
 
@@ -215,6 +227,7 @@ class Rule(StrictModel):
     description: str
     severity: Severity
     condition: Condition
+    route_field: str = ""
     depends_on: list[str] = Field(default_factory=list)
     source_ids: list[str] = Field(default_factory=list)
     version: str

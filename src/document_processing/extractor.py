@@ -129,6 +129,23 @@ def read_page(page, number: int, transcribe: Callable | None = None) -> TextPage
         if transcribed.strip():
             return TextPage(number, transcribed, ocr=True)
     if not needs_ocr(page, text):
+        # PDF drawing order can separate a registration label from its adjacent value.
+        if "registration" in text.casefold() or "kayıt tarihi" in text.casefold():
+            import re
+            lines = [(line["bbox"], " ".join(" ".join(span["text"] for span in line["spans"]).split()))
+                     for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])]
+            for (left, top, right, bottom), label in lines:
+                if label.strip("(): ").casefold() not in {"kayıt tarihi","date of registration","registration date"}:
+                    continue
+                # Inspect the adjacent cell only. Other columns can contain appointment dates.
+                adjacent = sorted((box[0], value) for box, value in lines
+                                  if box[0] >= right and box[1] < bottom and box[3] > top)
+                if adjacent and re.fullmatch(r"\d{1,2}[./]\d{1,2}[./]\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?", adjacent[0][1]):
+                    text += "\n" + label.strip("(): ") + ": " + adjacent[0][1]
+            for row in page.get_text(sort=True).splitlines():
+                match = re.search(r"(?:date of registration|registration date|kayıt tarihi)\s*[):/]*\s*(\d{1,2}[./]\d{1,2}[./]\d{4}|\d{4}-\d{2}-\d{2})(?!\d)", row, re.I)
+                if match:
+                    text += "\n" + match.group()
         return TextPage(number, text)
     return TextPage(number, page_text(page, number, text), ocr=True)
 

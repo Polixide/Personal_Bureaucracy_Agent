@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from config import PROCEDURES_DIR
 from src.models import Pack, Source
 from src.pack import load_pack
-from src.rag.ingest import (IngestError, SourceText, content_kind, fetch_url, source_text, stored_text,
+from src.rag.ingest import (IngestError, SourceText, content_kind, fetch_url, source_text, stored_text, text_sha256,
                             write_source_text)
 
 Fetcher = Callable[[str], tuple[bytes, str]]
@@ -65,6 +65,8 @@ def rules_citing(pack: Pack, source_id: str) -> list[str]:
 # ---------------------------------------------------------------- fetch --
 def fetch_one(pack: Pack, source: Source, fetch: Fetcher, today: date) -> tuple[FetchResult, Source]:
     """Download one source and save its text; returns the result and the updated source entry."""
+    if not source.url:
+        return FetchResult(source_id=source.source_id, ok=(text_folder(pack) / f"{source.source_id}.txt").is_file()), source
     try:
         content, kind = fetch(source.url)
         page = source_text(source.source_id, content, kind)
@@ -137,6 +139,10 @@ def check_sources(procedure_id: str, fetch: Fetcher = fetch_url, root: Path | No
 
 def check_one(pack: Pack, source: Source, fetch: Fetcher) -> SourceCheck:
     """unchanged / changed (with the rules citing it and a short diff) / not_saved / unreachable."""
+    if not source.url:
+        local = stored_text(text_folder(pack) / f"{source.source_id}.txt")
+        status = "not_saved" if not local else "unchanged" if text_sha256(local) == source.content_sha256 else "changed"
+        return SourceCheck(source_id=source.source_id, status=status)
     if not source.content_sha256:
         return SourceCheck(source_id=source.source_id, status="not_saved")
     try:

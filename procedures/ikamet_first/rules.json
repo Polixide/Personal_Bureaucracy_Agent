@@ -488,28 +488,61 @@
     "rule_id": "R017",
     "name": "address_proof_sabanci",
     "section": "address_declaration",
-    "description": "For Sabancı operational submission, accepted address proof is dorm certificate, rental agreement, or notarized undertaking; Airbnb alone is not accepted.",
+    "description": "For Sabancı operational submission, accepted address proof is dorm certificate, rental agreement, or notarized undertaking; Airbnb alone is not accepted. Off-campus exchange students may instead use the Sabancı address statement and a water or gas bill for the same address.",
     "category": "address",
     "severity": "blocking",
     "condition": {
-      "op": "in",
-      "field": "address_proof_type",
-      "value": [
-        "dorm_certificate",
-        "rental_agreement",
-        "notarized_commitment"
+      "op": "any",
+      "args": [
+        {
+          "op": "in",
+          "field": "address_proof_type",
+          "value": [
+            "dorm_certificate",
+            "rental_agreement",
+            "notarized_commitment"
+          ]
+        },
+        {
+          "op": "all",
+          "args": [
+            {
+              "op": "eq",
+              "field": "address_proof_type",
+              "value": "off_campus_statement"
+            },
+            {
+              "op": "is_true",
+              "field": "exchange_student"
+            },
+            {
+              "op": "in",
+              "field": "utility_bill_type",
+              "value": [
+                "water",
+                "gas"
+              ]
+            },
+            {
+              "op": "is_true",
+              "field": "off_campus_addresses_match"
+            }
+          ]
+        }
       ]
     },
     "depends_on": [],
     "source_ids": [
       "SAB_EXCHANGE_CURRENT",
-      "SAB_EXCHANGE_OVERVIEW"
+      "SAB_EXCHANGE_OVERVIEW",
+      "SAB_ISS_OFF_CAMPUS_2026"
     ],
     "version": "1.0",
     "status": "verified",
     "volatility": "low",
     "notes": "Government also recognizes other cases; outside this scoped workflow they should trigger manual verification.",
-    "legacy_condition": "address_proof_type in ['dorm_certificate','rental_agreement','notarized_commitment']"
+    "legacy_condition": "address_proof_type in ['dorm_certificate','rental_agreement','notarized_commitment']",
+    "route_field": "address_proof_type"
   },
   {
     "rule_id": "R018",
@@ -922,5 +955,39 @@
     "volatility": "medium",
     "notes": "METU's list: 'If living in your own property: a copy of the title deed and a recent utility bill (water, electricity, natural gas, landline, etc.), or a subscription contract, or a numbering (numarataj) certificate from the municipality.' Sabancı's list does not name this case, so the rule stays unverified until IRO confirms it.",
     "legacy_condition": "address_proof_type != 'title_deed' OR utility_bill_present == true"
+  },
+  {
+    "rule_id": "R031",
+    "name": "exchange_enrollment_insurance_period",
+    "section": "student_insurance",
+    "category": "insurance",
+    "severity": "advisory",
+    "description": "The policy dates should cover the full academic period shown on the exchange student certificate.",
+    "condition": {
+      "op": "all",
+      "args": [
+        {
+          "op": "lte",
+          "field": "insurance_start_date",
+          "other_field": "program_start_date"
+        },
+        {
+          "op": "gte",
+          "field": "insurance_end_date",
+          "other_field": "program_end_date"
+        },
+        {
+          "op": "lte",
+          "field": "program_start_date",
+          "other_field": "program_end_date"
+        }
+      ]
+    },
+    "source_ids": [
+      "SAB_EXCHANGE_HEALTH_INSURANCE"
+    ],
+    "version": "1.0",
+    "status": "verified",
+    "notes": "Enrollment-period date comparison only. IRO also advises coverage from entry through the full stay. Requested-period coverage and accepted evidence are checked separately."
   }
 ]

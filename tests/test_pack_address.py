@@ -106,7 +106,8 @@ def test_a_yes_no_about_a_missing_document_becomes_an_upload_step():
     titles = [step.title for step in briefing.steps]
     assert not any("readable copy of your passport" in title for title in titles)
     assert any(step.kind == "upload" and step.ref == "passport_identity_page" for step in briefing.steps)
-    assert any(step.kind == "upload" and step.ref == "address_proof_document" for step in briefing.steps)
+    assert any(step.ref == "address_proof_type" for step in briefing.steps)
+    assert not any(step.kind == "upload" and step.ref == "address_proof_document" for step in briefing.steps)
 
 
 # ----------------------------------------------------- document counts --
@@ -159,3 +160,53 @@ def test_the_utility_bill_is_optional_and_suggested_only_for_a_title_deed():
     briefing, refs = upload_refs({})
     assert "utility_bill" not in refs and briefing.documents_total == 8
     assert "utility_bill" in upload_refs({"address_proof_type": "title_deed"})[1]
+
+@pytest.mark.parametrize("kind,match,expected",[("water",True,"pass"),("gas",True,"pass"),("electricity",True,"fail"),("water",False,"fail"),("water",None,"unknown")])
+def test_iss_exchange_path(kind,match,expected):
+    facts={"exchange_student":True,"address_proof_type":"off_campus_statement","utility_bill_type":kind}
+    if match is not None:
+        facts["off_campus_addresses_match"]=match
+    assert status(facts,"R017")==expected
+    assert "SAB_ISS_OFF_CAMPUS_2026" in PACK.rule("R017").source_ids
+
+def test_institutional_email_retrievable_after_fresh_index(store):
+    from fakes import ScriptedBackend
+    from src.rag.index import search
+    hits=search(store,PACK,ScriptedBackend(),"off campus address water gas",contains="off campus")
+    assert any(hit.source_id=="SAB_ISS_OFF_CAMPUS_2026" for hit in hits)
+
+@pytest.mark.parametrize("bill", ["Water bill", "Gas bill", "Electricity bill"])
+def test_off_campus_pair_through_document_pipeline(store,tmp_path,bill):
+    from fakes import ScriptedBackend
+    from src.tools.extract_document import extract_file
+    service.record_app_value(store,PACK,USER,"exchange_student",True)
+    for key, title in [("form","Exchange address declaration"),("bill",bill)]:
+        path=tmp_path/(key+".txt")
+        path.write_text(title+"\nAddress: 12 Example Street\nCS-CamScanner",encoding="utf8")
+        service.register_upload(store,USER,key,str(path),PACK.id)
+        reply={"fields":[{"field":"address","value":"12 Example Street","quote":"Address: 12 Example Street","page":1}]}
+        result=extract_file(path,PACK,backend=ScriptedBackend([reply]))
+        assert result.error is None
+        service.store_extraction(store,PACK,USER,key,result)
+        view=service.twin_view(store,PACK,USER,TODAY)
+        assert view.values["turkey_address"]=="12 Example Street"
+        if key=="form":
+            assert status(view.values,"R017")=="unknown"
+    assert status(view.values,"R017")==("fail" if bill=="Electricity bill" else "pass")
+
+def test_source_specific_address_and_name_keys():
+    from src.twin.facts import comparison_key
+    def addr(value):
+        return comparison_key(value,"turkey_address")
+    assert addr("Örnek Mahallesi, Park Sokak No: 12") == addr("Ornek Mah. Park Sk. No.12")
+    assert addr("Park Sk. No:12 Daire 2") != addr("Park Sk. No:2 Daire 12")
+    assert comparison_key("Test Bel-Forti","holder_name") == comparison_key("TEST BELFORTI","holder_name")
+    assert comparison_key("Test Bellforti","holder_name") != comparison_key("Test Belforti","holder_name")
+
+def test_postal_confirmation_only_for_compatible_component_roles():
+    from src.twin.facts import comparison_key,address_equivalence_token
+    def pair(a,b):
+        return address_equivalence_token({comparison_key(s,"turkey_address") for s in (a,b)})
+    a="Sample Mah. Park Sk. No: 14/3"
+    assert pair(a,"Park Sokak Sample Mahallesi No:14 Daire 3 34956")
+    assert not pair(a,"Park Sokak Sample Mahallesi No:3 Daire 14 34956")

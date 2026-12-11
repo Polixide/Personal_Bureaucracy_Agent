@@ -29,6 +29,7 @@ class Suggestion(BaseModel):
     why: str                        # one line: what it is for
     args: dict = Field(default_factory=dict)
     ask_assistant: str = ""         # draft_email: the request the chat sends to the assistant
+    reminder_date: date | None = None
     pending: bool = False           # the same proposal already waits for approval
 
 
@@ -60,7 +61,7 @@ def reminder_suggestions(pack: Pack, view: FactView, today: date) -> list[Sugges
     found = []
     for day, name in upcoming[:MAX_REMINDERS]:
         title = readable(name).capitalize()
-        found.append(Suggestion(tool="create_ics", label=f"Calendar: {readable(name)} ({day.isoformat()})",
+        found.append(Suggestion(tool="create_ics", reminder_date=day, label=f"Calendar: {readable(name)} ({day.isoformat()})",
                                 why="An all-day event for your Google Calendar (or any calendar), from the date in "
                                     "your file.",
                                 args={"title": title, "date_field": name,
@@ -83,6 +84,8 @@ def is_pending(suggestion: Suggestion, proposals: list[ProposedAction]) -> bool:
         if proposal.status not in OPEN_PROPOSALS or proposal.tool != suggestion.tool:
             continue
         key = {"create_ics": "date_field", "fill_pdf": "form_id"}.get(suggestion.tool)
+        if suggestion.reminder_date and proposal.payload.get("date") != suggestion.reminder_date.isoformat():
+            continue
         if key is None or proposal.payload.get(key) == suggestion.args.get(key):
             return True
     return False
@@ -92,6 +95,7 @@ def already_in_calendar(suggestion: Suggestion, proposals: list[ProposedAction])
     """A reminder for this date was already approved: it is not offered again."""
     return suggestion.tool == "create_ics" and any(
         p.tool == "create_ics" and p.status == "executed" and p.payload.get("date_field") == suggestion.args.get("date_field")
+        and suggestion.reminder_date and p.payload.get("date") == suggestion.reminder_date.isoformat()
         for p in proposals)
 
 

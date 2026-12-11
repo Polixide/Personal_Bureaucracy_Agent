@@ -157,3 +157,23 @@ def test_generic_path_model_failure_means_no_facts(card_pack):
     observation = extract_file(document, pack, doc_type="residence_permit_card",
                                backend=ScriptedBackend(["nope", "still nope"])).observations[0]
     assert observation.facts == [] and "unusable" in observation.issues[0]
+
+
+def test_registration_cell_uses_adjacent_printed_date_and_preserves_page():
+    import pymupdf
+    from src.document_processing.extractor import read_page
+    from src.document_processing.observations import DocumentObservation
+    from src.tools.extract_document import complete_typed
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((250, 100), "17.10.2026 08:30")
+        page.insert_text((250, 150), "22.11.2026")
+        page.insert_text((40, 150), "Appointment date")
+        page.insert_text((40, 100), "(Date of Registration)")
+        page.insert_text((40, 50), "Declaration for Short Term Residence Permit Registration Form")
+        reading = read_page(page, 3)
+    obs = complete_typed(DocumentObservation(doc_type="ikamet_application_form"), PACK, [reading], None)
+    application = next(f for f in obs.facts if f.field == "application_date")
+    assert application.value == date(2026, 10, 17) and application.page == 3
+    assert "Registration" in application.snippet and "17.10.2026" in application.snippet

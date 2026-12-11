@@ -114,7 +114,7 @@ def derived_inputs(pack: Pack, field: str, seen: set[str] | None = None) -> list
     visa-free days <- nationality); [field] for a field that is not derived."""
     derived = {spec.field: spec for spec in pack.procedure.derived}
     seen = set() if seen is None else seen
-    if field not in derived or field in seen:
+    if field not in derived or field in seen or derived[field].op == "document_complete":
         return [field]
     seen.add(field)
     inputs: list[str] = []
@@ -140,7 +140,8 @@ def askable_fields(pack: Pack, missing: list[str], when: str = "now", have: set[
             if name in have:
                 continue
             spec = pack.field(name)
-            direct = name not in derived or (name == field and statable and bool(spec and spec.question))
+            direct = name not in derived or (name == field and (statable or derived[name].op == "document_complete")
+                                             and bool(spec and spec.question))
             if name not in asked and direct and spec is not None and spec.ask == when:
                 asked.append(name)
     return asked
@@ -181,7 +182,8 @@ def document_status(pack: Pack, documents: list[TwinDocument], view: FactView, d
     ids = {document.doc_id for document in analyzed}
     fields = {extract.field for extract in pack.document(doc_type).extracts}
     waiting = any(fact.source_ref in ids for fact in view.unconfirmed) or bool(fields & set(view.conflicts))
-    return "needs confirmation" if waiting else "complete"
+    missing = any(field not in view.values for field in pack.document(doc_type).review_fields)
+    return "needs confirmation" if waiting or missing else "complete"
 
 
 def checklist_rows(pack: Pack, documents: list[TwinDocument], view: FactView) -> list[dict]:
@@ -208,7 +210,8 @@ def wanted_fields(pack: Pack, results: list[RuleResult]) -> list[str]:
         if result.status != "unknown":
             continue
         for field in result.needed_fields:
-            only_optional = field in optional and not set(result.needed_fields) <= optional
+            routed = pack.rule(result.rule_id).route_field
+            only_optional = field in optional and not routed and not set(result.needed_fields) <= optional
             if not only_optional and field not in fields:
                 fields.append(field)
     return fields
@@ -265,6 +268,8 @@ class Step(BaseModel):
     title: str
     ref: str
     detail: str = ""
+    source_document: str = ""
+    stage_required: bool = False
     why: str = ""        # the agent's reason for this step now (src/agent/planner.py); "" when code ordered it
     say: str = ""        # the agent's words to start the step
     by: str = "code"     # who put the step in this position: "agent" or "code"
@@ -289,6 +294,10 @@ class Briefing(BaseModel):
     conflicts: dict[str, list[str]]
     pending: list[dict]
     steps: list[Step]
+    official_stage: str = ""
+    stage_requirements: list[str] = Field(default_factory=list)
+    coverage_checks: dict[str, dict] = Field(default_factory=dict)
+    practice_status: str = ""
     rule_status: dict[str, str] = Field(default_factory=dict)   # every user rule id -> pass / fail / unknown
     later: list[Question] = Field(default_factory=list)   # questions about steps after the application
     known: dict[str, str] = Field(default_factory=dict)      # the Twin's values: confirmed facts and computed ones
@@ -301,6 +310,22 @@ class Briefing(BaseModel):
 
 
 # ------------------------------------------------------------- build --
+def academic_coverage_guidance(values: dict) -> str:
+    """Explain a known shortfall using the dates already accepted by the Twin."""
+    start, end = values.get("program_start_date"), values.get("program_end_date")
+    if start and end and start > end:
+        return "Check the academic start and end dates against the student certificate."
+    gaps = []
+    if start and values.get("insurance_start_date") and values["insurance_start_date"] > start:
+        gaps.append(f"The policy starts on {values['insurance_start_date']}, after the exchange starts on {start}.")
+    if end and values.get("insurance_end_date") and values["insurance_end_date"] < end:
+        gaps.append(f"The policy ends on {values['insurance_end_date']}, before the exchange ends on {end}.")
+    if gaps:
+        gaps.append("Check the dates against both documents. Correct any misread date in Documents. "
+                    "If the dates are accurate, ask your insurer or IRO about coverage for the uncovered period.")
+    return " ".join(gaps)
+
+
 def requirement(pack: Pack, result: RuleResult) -> Requirement:
     rule = pack.rule(result.rule_id)
     quote = (rule.notes or "")[:NOTE_CHARS] if rule is not None else ""
@@ -461,10 +486,36 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
     waiting = {fact.field for fact in view.unconfirmed}
     known = set(view.values) | set(view.conflicts)
     questions = open_questions(pack, results, waiting, documents, known=known)
+    later = open_questions(pack, results, waiting, documents, "later", known)
+    if pack.field("permit_received"):
+        # Keep optional case questions out of unsolicited planning and chat suggestions.
+        routine = {"fee_payment_required", "single_entry_visa_fee_required", "financial_capacity_declared"}
+        questions = [q for q in questions if q.field not in routine]
+        later = [q for q in later if q.field not in routine]
+    read = {d.doc_type for d in documents if d.status == "analyzed"}
+    # Presence questions duplicate the upload. Signature and validity stay independent.
+    for doc in documents:
+        spec = pack.document(doc.doc_type or "")
+        if doc.status == "analyzed" and spec:
+            present = {e.field for e in spec.extracts if e.field.endswith("_present")}
+            questions = [q for q in questions if q.field not in present]
+    questions = [q for q in questions if (not pack.field(q.field).ask_after or view.values.get(pack.field(q.field).ask_after) is True)
+                 and (pack.field(q.field).alternative_document not in read or
+                      any(r.needed_fields == [q.field] and r.rule_id in q.rule_ids for r in today))]
+    if pack.document("ikamet_application_form") and any(s.required_fields for s in pack.procedure.stages):
+        official = "ikamet_application_form" in read or view.values.get("online_application_completed") is True
+        if not official:
+            questions = [q for q in questions if q.field not in {"application_date", "application_channel"}]
     to_check = values_to_check(view)
     conflicts = {field: [str(v) for v in values] for field, values in view.conflicts.items()}
+    from src.twin.facts import facts_hash
+    snapshot = facts_hash(view.values)
+    current_forms = {p.payload.get("form_id") for p in proposals if p.procedure_id == pack.id
+                     and p.tool == "fill_pdf" and p.status != "denied" and p.payload.get("facts_hash") == snapshot}
     pending = [{"action_id": p.action_id, "title": p.title, "tool": p.tool} for p in proposals
-               if p.status in OPEN_PROPOSALS and p.procedure_id == pack.id]
+               if p.status in OPEN_PROPOSALS and p.procedure_id == pack.id
+               and not (p.tool == "fill_pdf" and p.payload.get("form_id") in current_forms
+                        and p.payload.get("facts_hash", snapshot) != snapshot)]
     sections = [SectionLine(section_id=s.id, title=s.title, passed=c["pass"], failed=c["fail"], unknown=c["unknown"])
                 for s in user_sections(pack) for c in [count_status(in_section(results, s.id))]]
     briefing = Briefing(
@@ -475,12 +526,171 @@ def build_briefing(pack: Pack, documents: list[TwinDocument], proposals: list[Pr
         documents_total=sum(not row.optional for row in rows),
         documents=rows, sections=sections, problems=problems, advice=advice, questions=questions, to_check=to_check,
         conflicts=conflicts, pending=pending, steps=[], rule_status={r.rule_id: r.status for r in mine},
-        later=open_questions(pack, results, waiting, documents, "later", known),
+        later=later,
         known=known_values(pack, view),
         computed=[name for name in view.derived if name in view.values and name not in HIDDEN_VALUES],
         provisional={name: shown_text(value) for name, value in provisional_values(pack, view, documents).items()
                      if name not in HIDDEN_VALUES})
-    briefing.steps = plan_steps(pack, briefing, wanted_fields(pack, today))
+    for result in mine:
+        rule = pack.rule(result.rule_id)
+        if rule.category == "insurance":
+            briefing.coverage_checks[result.rule_id] = {
+                "check": rule.description, "verdict": result.status, "missing": result.needed_fields,
+                "inputs": {f: shown_text(view.values[f]) for f in rule.condition.leaf_fields() if f in view.values}}
+            if rule.name == "exchange_enrollment_insurance_period" and result.status == "fail":
+                briefing.coverage_checks[result.rule_id]["guidance"] = academic_coverage_guidance(view.values)
+    steps = plan_steps(pack, briefing, wanted_fields(pack, today))
+    reviews = []
+    for doc in documents:
+        spec = pack.document(doc.doc_type or "")
+        if doc.status != "analyzed" or spec is None:
+            continue
+        for field in spec.review_fields:
+            if field in view.values or field in view.conflicts or field in waiting:
+                continue
+            if any(r.ref == field for r in reviews):
+                continue
+            reviews.append(Step(kind="answer", ref=field, source_document=doc.doc_id,
+                                title=f"Check the {readable(field)} on your {spec.description}"))
+    briefing.steps = reviews + [s for s in steps if not any(s.kind == "answer" and s.ref == r.ref for r in reviews)]
+    if pack.document("ikamet_application_form") and any(s.required_fields for s in pack.procedure.stages):
+        # Prioritize the selected route and offer application preparation after passport intake.
+        priority = {"decide": 0, "fix": 1, "confirm": 2}
+        def rank(step):
+            if step.kind in priority:
+                return priority[step.kind]
+            if step.source_document:
+                return 3
+            if step.ref == "address_proof_type" and "passport_identity_page" in read:
+                return 5
+            if step.ref == "utility_bill" and view.values.get("address_proof_type") == "off_campus_statement":
+                return 4
+            if step.ref == "ikamet_application_form" and "passport_identity_page" in read:
+                return 5
+            return 6
+        if "address_proof_type" not in known | waiting and not any(s.ref == "address_proof_type" for s in briefing.steps):
+            briefing.steps.append(Step(kind="answer",ref="address_proof_type",title=pack.field("address_proof_type").question))
+        if "passport_identity_page" not in read and not view.values.get("passport_or_foreign_id"):
+            briefing.steps = [s for s in briefing.steps if s.ref != "ikamet_application_form"]
+        if "passport_identity_page" in read and "ikamet_application_form" not in read and not any(s.ref == "ikamet_application_form" for s in briefing.steps):
+            briefing.steps.append(Step(kind="upload", ref="ikamet_application_form", title="Prepare or upload your application"))
+        if "address_proof_type" not in known and "address_proof_document" not in read:
+            briefing.steps = [s for s in briefing.steps if s.ref != "address_proof_document"]
+        if view.values.get("off_campus_addresses_match") is False:
+            briefing.steps = [s for s in briefing.steps if not (s.kind=="confirm" and s.ref=="turkey_address")]
+        route = view.values.get("address_proof_type")
+        if route and "address_proof_document" not in read:
+            if route == "off_campus_statement":
+                briefing.steps = [s for s in briefing.steps if s.ref != "utility_bill"]
+            if not any(s.ref=="address_proof_document" for s in briefing.steps):
+                briefing.steps.append(Step(kind="upload",ref="address_proof_document",title="Upload your selected address proof"))
+        briefing.steps.sort(key=lambda step: (step.ref == "declaration_control_document" and step.kind=="upload", rank(step)))
+        official_stages = [stage for stage in pack.procedure.stages if stage.completion_fact]
+        for index, stage in enumerate(official_stages):
+            ready = all(briefing.rule_status.get(r) == "pass" for r in stage.requires)
+            if ready and view.values.get(stage.completion_fact) is True:
+                continue
+            briefing.official_stage = stage.title
+            briefing.stage_requirements = stage.requires
+            if briefing.where.startswith("Ready for the official step"):
+                briefing.where = (f"Ready to report completion of {stage.title}" if ready
+                                  else f"Still preparing for {stage.title}")
+            if ready and stage.completion_fact not in waiting | set(view.conflicts):
+                if index or official:
+                    action = Step(kind="answer", ref=stage.completion_fact,
+                                  title=pack.field(stage.completion_fact).question)
+                    briefing.steps = [action] + [s for s in briefing.steps if s.ref != action.ref]
+            elif index or official:
+                failed = [r for r in results if r.rule_id in stage.requires and r.status == "fail"]
+                for question in reversed([*briefing.questions, *briefing.later]):
+                    if (set(question.rule_ids).intersection(stage.requires) and not question.upload_instead
+                            and question.field not in view.values):
+                        briefing.steps = [Step(kind="answer", ref=question.field, title=question.question)] + [
+                            s for s in briefing.steps if s.ref != question.field]
+                # A recognized document can lack a date even when its inventory row is ready.
+                # Recover missing operands directly from the current stage's actual verdicts.
+                for result in results:
+                    if result.rule_id not in stage.requires or result.status != "unknown":
+                        continue
+                    for missing in result.needed_fields:
+                        derived = next((r for r in pack.procedure.derived if r.field == missing), None)
+                        inputs = derived_inputs(pack, missing)
+                        if derived and view.values.get(derived.skip_if_true) is True:
+                            inputs = []
+                        for field in dict.fromkeys([*inputs, missing]):
+                            spec = pack.field(field)
+                            if field in known | waiting or not spec or not spec.question:
+                                continue
+                            sources = [d for d in documents if d.status == "analyzed" and not d.processing_error
+                                       and pack.document(d.doc_type or "") and any(
+                                           e.field == field for e in pack.document(d.doc_type).extracts)]
+                            if not sources and (field != missing or spec.ask == "never"):
+                                continue
+                            if not sources and any(s.ref in document_types_for(pack,[field]) and s.kind == "upload" for s in briefing.steps):
+                                continue
+                            task = Step(kind="answer", ref=field, title=spec.question, stage_required=True,
+                                        source_document=sources[0].doc_id if len(sources)==1 else "")
+                            briefing.steps = [task] + [s for s in briefing.steps if s.ref != field]
+                            break
+                for r in reversed(failed):
+                    briefing.steps = [Step(kind="fix", ref=r.rule_id, title=r.description)] + [
+                        s for s in briefing.steps if s.ref != r.rule_id]
+            if not briefing.steps:
+                # For a partially populated or legacy Twin, keep an unresolved
+                # stage navigable even when normal collection filters have no candidate.
+                for result in results:
+                    if result.rule_id not in stage.requires or result.status == "pass":
+                        continue
+                    fields = result.needed_fields
+                    kinds = document_types_for(pack, fields)
+                    if kinds:
+                        briefing.steps.append(Step(kind="upload", ref=kinds[0],
+                            title="Review the document for " + result.description))
+                    else:
+                        briefing.steps.append(Step(kind="improve" if result.status=="unknown" else "fix",
+                            ref=result.rule_id, title=result.description))
+                    break
+                if not briefing.steps and ready:
+                    if not index and not official:
+                        briefing.steps.append(Step(kind="upload", ref="ikamet_application_form", title="Prepare or upload your application"))
+                    else:
+                        briefing.steps.append(Step(kind="answer", ref=stage.completion_fact,
+                                                   title=field_question(pack, stage.completion_fact)))
+            break
+        if pack.field("permit_received"):
+            guided = None
+            if view.values.get("submitted_to_iro") is True:
+                if view.values.get("permit_received") is True:
+                    briefing.where = "Procedure completed · residence permit received"
+                    briefing.steps = [s for s in briefing.steps if s.kind=="decide"]
+                    briefing.official_stage = "Completed"
+                else:
+                    briefing.where = "File submitted · waiting for your residence permit"
+                    briefing.official_stage = "Permit delivery"
+                    guided = "permit_received"
+            elif briefing.official_stage == pack.stage("iro_preverification").title:
+                guided = ("scans_sent_to_iro" if view.values.get("scans_sent_to_iro") is not True
+                          else "iro_preverification_confirmed")
+            elif briefing.official_stage == pack.stage("iro_submission").title:
+                guided = ("submission_arranged" if view.values.get("submission_arranged") is not True
+                          else "submitted_to_iro")
+            if guided:
+                task = Step(kind="answer",ref=guided,title=field_question(pack,guided))
+                briefing.steps = [s for s in briefing.steps if s.kind=="decide"] + [task] + [
+                    s for s in briefing.steps if s.kind!="decide" and s.ref not in {"scans_sent_to_iro","iro_preverification_confirmed","submission_arranged","submitted_to_iro","permit_received"}]
+        for stage in pack.procedure.stages:
+            if not official and stage.approved_practice_form and any(
+                p.procedure_id == pack.id and p.status == "executed" and p.tool == "fill_pdf"
+                and p.payload.get("form_id") == stage.approved_practice_form
+                and p.payload.get("facts_hash") == snapshot for p in proposals
+            ):
+                briefing.steps.insert(0, Step(kind="try",ref=stage.id,title=stage.title))
+    if pack.field("scans_sent_to_iro") and pack.field("permit_received"):
+        from src.twin.facts import needs_type_review
+        for document in documents:
+            if document.status == "analyzed" and pack.document(document.doc_type or "") and needs_type_review(document):
+                briefing.steps.insert(0, Step(kind="confirm", ref="type:" + document.doc_id,
+                    title="Check the document type: " + pack.document(document.doc_type).description))
     return briefing
 
 
@@ -492,7 +702,7 @@ def known_values(pack: Pack, view: FactView) -> dict[str, str]:
     """
     order = [spec.name for spec in pack.procedure.fields]
     names = sorted(view.values, key=lambda name: order.index(name) if name in order else len(order))
-    shown = [name for name in names if name not in HIDDEN_VALUES][:MODEL_KNOWN]
+    shown = [name for name in names if name not in HIDDEN_VALUES]
     return {name: shown_text(view.values[name]) for name in shown}
 
 
@@ -517,7 +727,8 @@ def plan_steps(pack: Pack, briefing: Briefing, missing: list[str] | None = None)
               if q.field not in covered and not q.upload_instead]
     steps += [Step(kind="improve", title=f"Recommended: {a.description}", ref=a.rule_id, detail=_source_note(a))
               for a in briefing.advice]
-    if not briefing.problems and not briefing.questions:
+    if (not any(s.completion_fact for s in pack.procedure.stages) and not briefing.problems
+            and not briefing.questions and not briefing.conflicts and not briefing.to_check):
         steps += [Step(kind="try", title=f"Try '{stage.title}' in the sandbox, then do it at the official office",
                        ref=stage.id) for stage in pack.procedure.stages[:1]]
     return steps
@@ -606,6 +817,7 @@ def state_for_model(briefing: Briefing) -> dict:
     data = {
         "procedure": briefing.title, "procedure_id": briefing.procedure_id, "where": briefing.where,
         "rules_unverified": briefing.unverified,
+        "official_stage": briefing.official_stage, "practice_status": briefing.practice_status,
         "progress": f"{briefing.checks_passed} of {briefing.checks_total} requirements met; "
                     f"{briefing.documents_ready} of {briefing.documents_total} documents ready",
         "documents": {line.label: line.status if not (line.optional and line.status == "missing") else "only if needed"
@@ -614,6 +826,8 @@ def state_for_model(briefing: Briefing) -> dict:
                       "status": f"{s.passed} met, {s.failed} not met, {s.unknown} waiting for information"}
                      for s in briefing.sections],
         "rule_status": briefing.rule_status,
+        "current_stage_requirements": briefing.stage_requirements,
+        "insurance_checks": briefing.coverage_checks,
         "known_facts": briefing.known,
         "computed_by_code": briefing.computed,
         "computed_if_checked_values_are_right": briefing.provisional,

@@ -186,3 +186,66 @@ def test_build_view_ignores_closed_facts():
     closed = Fact(user_id=USER, procedure_id=PACK.id, field="age", value=30, provenance="user_stated", source_ref="app",
                   confirmed=True, fact_id=1, valid_to=datetime(2026, 1, 1, tzinfo=timezone.utc))
     assert "age" not in build_view(PACK, [closed], [TwinDocument(doc_id="d", file_path="x", status="pending")], TODAY).values
+
+def test_passport_components_follow_correction_without_changing_other_document(store):
+    upload(store,"id","passport_identity_page",{"given_names":"Demo","family_name":"Exam-ple","holder_name":"Demo Exam-ple"})
+    upload(store,"student","student_enrollment_certificate",{"holder_name":"Demo Example"})
+    assert "holder_name" not in view(store).conflicts
+    assert view(store).values["holder_name"] == "Demo Exam-ple"
+    service.correct_document_field(store,PACK,USER,"id","family_name","Other")
+    assert set(view(store).conflicts["holder_name"]) == {"Demo Other","Demo Example"}
+    assert store.get_document(USER,"id").observation["grounded"]["family_name"]["value"]=="Exam-ple"
+
+def test_declaration_presence_independent_of_signature(store):
+    upload(store,"declaration","declaration_control_document",{"holder_name":"Example Student"})
+    v=view(store)
+    assert v.values["declaration_control_document_present"] is True
+    assert "declaration_control_document_signed" not in v.values
+
+
+def test_reported_visa_requirement_prevents_using_exemption_deadline(store):
+    for field,value in {"visa_required":True,"nationality":"Italian","latest_entry_date":"2026-10-17"}.items():
+        service.record_app_value(store,PACK,USER,field,value)
+    assert "legal_stay_expiry_date" not in view(store).values
+    service.record_app_value(store,PACK,USER,"legal_stay_expiry_date","2026-11-17")
+    assert view(store).values["legal_stay_expiry_date"] == date(2026,11,17)
+
+
+@pytest.mark.parametrize("kind,fields", [
+    ("turkiye_entry_stamp", ["entry_stamp_present","turkey_entry_page_present"]),
+    ("card_fee_receipt", ["fee_receipt_present"]), ("passport_identity_page", ["passport_id_page_present"])])
+def test_inventory_presence_is_never_a_pending_possession_question(store, kind, fields):
+    from src.agent.briefing import build_briefing
+    service.register_upload(store, USER, "reading", "synthetic.txt", PACK.id)
+    obs = DocumentObservation(doc_type=kind, found_by="title", facts=[
+        FactProposal(field=f, from_field=f, value=True, requires_confirmation=True) for f in fields])
+    service.store_extraction(store, PACK, USER, "reading", ExtractionResult(observations=[obs]))
+    current = view(store)
+    assert all(current.values[f] is True for f in fields)
+    # A duplicate confirmed observation used to disable the inventory-based filter.
+    store.confirm_fact(USER, store.current_facts(USER, PACK.id)[0].fact_id)
+    current = view(store)
+    briefing = build_briefing(PACK, store.list_documents(USER), [], current, evaluate_rules(PACK,current.fact_map()))
+    assert not set(fields).intersection(s.ref for s in briefing.steps)
+    service.correct_document_field(store, PACK, USER, "reading", fields[0], True)
+    service.store_extraction(store,PACK,USER,"reading",ExtractionResult(observations=[DocumentObservation(doc_type="unknown")]))
+    assert not set(fields).intersection(view(store).values)
+    service.delete_document(store,USER,PACK.id,"reading")
+    assert not set(fields).intersection(view(store).values)
+
+
+def test_uncertain_stamp_type_is_reviewed_once_without_accepting_its_date(store):
+    from src.agent.briefing import build_briefing
+    service.register_upload(store, USER, "stamp", "synthetic.pdf", PACK.id)
+    obs = DocumentObservation(doc_type="turkiye_entry_stamp",found_by="vision",facts=[
+        FactProposal(field="entry_stamp_present", from_field="entry_stamp_present",value=True,requires_confirmation=True),
+        FactProposal(field="latest_entry_date", from_field="latest_entry_date",value=TODAY,requires_confirmation=True)])
+    [doc] = service.store_extraction(store,PACK,USER,"stamp",ExtractionResult(observations=[obs]))
+    v = view(store)
+    assert "entry_stamp_present" not in v.values
+    briefing = build_briefing(PACK,[doc],[],v,evaluate_rules(PACK,v.fact_map()))
+    assert briefing.steps[0].ref == "type:stamp" and all(s.ref != "entry_stamp_present" for s in briefing.steps)
+    store.save_document(USER, doc.model_copy(update={"observation":{**doc.observation, "type_confirmed":True}}))
+    v = view(store)
+    assert v.values["entry_stamp_present"] is True and "latest_entry_date" not in v.values
+    assert [f.field for f in v.unconfirmed] == ["latest_entry_date"]

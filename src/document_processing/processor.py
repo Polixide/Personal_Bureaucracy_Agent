@@ -108,7 +108,7 @@ def select_chunks(pages, document_type=None, *, max_context_chars=MAX_INPUT_CHAR
                     score += 30
                 candidates.append((score, page.number, offset, text))
     ranked = sorted(candidates, key=lambda item: (-item[0], item[1], item[2]))
-    if document_type is None and candidates:
+    if document_type in (None, "health_insurance_certificate") and candidates:
         heading = min(candidates, key=lambda item: (item[1], item[2]))
         ranked = [heading] + [c for c in ranked if c != heading]
     if document_type == "ikamet_application_form" and any("short term residence permit registration form" in " ".join(normalized(c[3]).split()) for c in candidates):
@@ -225,7 +225,7 @@ def attach_provenance(info, chunks, proposed_sources, candidates=()):
         matches = {c.number for c in chunks if any(normalized(v) in normalized(c.text) for v in variants)}
         kind = "date" if name in info.DATES else "name" if name in ("holder_name", "applicant_name") else name
         matches.update(c["page"] for c in candidates if c["kind"] == kind
-                       and normalized(c["value"]) == normalized(str(value)))
+                       and isinstance(c["value"], str) and normalized(c["value"]) == normalized(str(value)))
         proposed = proposed_sources.get(name)
         if proposed is not None:
             if type(proposed) is int and proposed in matches:
@@ -279,7 +279,8 @@ def process_document(file_path: str | Path, *, host: str = OLLAMA_HOST,
     # Reserve space for candidates by reducing raw text, not enlarging context.
     hint_budget = min(600, max_context_chars // 4)
     chunks = select_chunks(pages, document_type, max_context_chars=max_context_chars-hint_budget-2)
-    candidates, issues = source_candidates(chunks)
+    evidence_pages = pages if document_type == "health_insurance_certificate" else chunks
+    candidates, issues = source_candidates(evidence_pages)
     hint = candidate_hint(candidates, hint_budget)
     deterministic = {}
     if document_type in {"student_enrollment_certificate", "ikamet_application_form", "passport_identity_page"}:
@@ -311,7 +312,7 @@ def process_document(file_path: str | Path, *, host: str = OLLAMA_HOST,
     if payload.get("document_type", document_type) != document_type:
         issues.append("Extraction attempted to change the classified document type; ignored")
     payload["document_type"] = document_type
-    model_quotes = ground_fields(payload, schema, candidates, issues, chunks)
+    model_quotes = ground_fields(payload, schema, candidates, issues, evidence_pages)
     if document_type_hint is not None:
         payload["correction_notes"].append("Document profile explicitly selected for reprocessing; values still require source evidence or confirmation")
     payload["missing_fields"] = []
@@ -322,8 +323,8 @@ def process_document(file_path: str | Path, *, host: str = OLLAMA_HOST,
         sources = {}
         payload["validation_issues"].append("Invalid source_pages discarded")
     info = schema.model_validate(payload)
-    info = attach_provenance(info, chunks, sources, candidates)
-    return audit_snippets(info, model_quotes, chunks)
+    info = attach_provenance(info, evidence_pages, sources, candidates)
+    return audit_snippets(info, model_quotes, evidence_pages)
 
 
 def main():

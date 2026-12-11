@@ -91,7 +91,13 @@ def apply_plan(plan: AgentPlan, steps: list[Step], gate: gate1.GateContext) -> l
     words = {index_of[c.id]: c for c in plan.steps if c.id in index_of}
     chosen = [steps[i].model_copy(update={"why": checked(words[i].why, gate), "say": checked(words[i].say, gate),
                                           "by": "agent"}) for i in taken]
-    return chosen + [step for i, step in enumerate(steps) if i not in taken]
+    ordered = chosen + [step for i, step in enumerate(steps) if i not in taken]
+    # Keep the review of a recognized document actionable before requesting another upload.
+    if steps and steps[0].source_document and ordered[0].kind == "upload":
+        review = next(step for step in ordered if step.source_document)
+        ordered.remove(review)
+        ordered.insert(0, review)
+    return ordered
 
 
 def agent_plan(backend: Backend, briefing: Briefing, gate: gate1.GateContext, model_label: str = "") -> PlanResult:
@@ -104,10 +110,13 @@ def agent_plan(backend: Backend, briefing: Briefing, gate: gate1.GateContext, mo
     ordered = apply_plan(result.value, briefing.steps, gate)
     if not ordered:
         return PlanResult(steps=briefing.steps, error="the model chose no existing step")
+    if briefing.steps[0].stage_required and not ordered[0].stage_required:
+        # A model may prioritize among eligible actions but cannot bury the active stage's recovery.
+        return PlanResult(steps=briefing.steps)
     return PlanResult(steps=ordered, summary=checked(result.value.summary, gate), by="agent", model=model_label)
 
 
 def plan_key(briefing: Briefing, model_label: str) -> str:
     """Changes when the candidate steps or the model change: the plan is asked again only then."""
-    parts = [(step.kind, step.ref, step.title) for step in briefing.steps] + [model_label]
+    parts = [step.model_dump() for step in briefing.steps] + [state_for_model(briefing)] + [model_label]
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]

@@ -102,6 +102,10 @@ def page_batches(pages: list[TextPage], limit: int = DOCUMENT_MAX_INPUT_CHARS) -
     return batches
 
 
+def page_footer(line):
+    return bool(re.fullmatch(r"(?:cs[\s-]*)?camscanner|(?:scanned|digitized) (?:with|by) .{1,45}|(?:page|sayfa) \d+(?:\s*(?:of|/)\s*\d+)?", line.strip(), re.I))
+
+
 def continued(page_text: str, quote: str, value: str, lines: int) -> tuple[str, str]:
     """A value written over several lines (an address): add the lines that follow the quote on the page.
 
@@ -118,7 +122,7 @@ def continued(page_text: str, quote: str, value: str, lines: int) -> tuple[str, 
         return value, quote
     extra = []
     for line in page_lines[index + 1:]:
-        if len(quoted) + len(extra) >= lines or not line or LABEL_LINE.match(line) or line in value:
+        if len(quoted) + len(extra) >= lines or not line or LABEL_LINE.match(line) or page_footer(line) or line in value:
             break
         extra.append(line)
     return (", ".join([value] + extra), "\n".join([quote.strip()] + extra)) if extra else (value, quote)
@@ -155,6 +159,8 @@ def check_proposal(pack: Pack, spec: DocumentSpec, pages: list[TextPage], item: 
     if not _value_in_quote(item.value, item.quote):
         return None, f"{item.field}: value not present in its quote"
     raw, quote = item.value.strip(), item.quote
+    if any(page_footer(line) and normalized(line.strip()) in normalized(raw) for line in page.text.splitlines()):
+        return None, f"{item.field}: value not present in its quote without page footer"
     fact_spec = pack.field(_fact_type_field(spec, item.field))
     if fact_spec.type == "date":
         raw = normalized_date(raw) or raw
@@ -245,7 +251,7 @@ def reflect(observation: GenericObservation, conflicted: set[str], pack: Pack, s
 
 
 def extract_generic(pages: list[TextPage], spec: DocumentSpec, pack: Pack, backend: Backend | None,
-                    only: list[str] | None = None) -> GenericObservation:
+                    only: list[str] | None = None, single_batch: bool = False) -> GenericObservation:
     """MRZ values first, then the model batch by batch for the fields still missing; only checked values stay.
 
     `only` limits the fields asked (a second pass for what the typed processor left out).
@@ -255,7 +261,8 @@ def extract_generic(pages: list[TextPage], spec: DocumentSpec, pack: Pack, backe
     from_mrz, record = mrz_grounded(pages, spec, pack)
     observation.grounded.update({name: value for name, value in from_mrz.items() if name != MRZ_NAME_FIELD})
     conflicted: set[str] = set()
-    for batch in page_batches(pages, input_limit(backend)):
+    batches = page_batches(pages, input_limit(backend))
+    for batch in batches[:1] if single_batch else batches:
         wanted =[name for name in allowed if name not in observation.grounded and name not in conflicted]
         if not wanted or backend is None:
             break
@@ -266,8 +273,9 @@ def extract_generic(pages: list[TextPage], spec: DocumentSpec, pack: Pack, backe
             continue
         fresh = [item for item in result.value.fields if item.field in wanted or item.field not in allowed]
         refused = accept(observation, conflicted, pack, spec, pages, fresh)
-        reflect(observation, conflicted, pack, spec, pages, batch, backend,
-                {field: reason for field, reason in refused.items() if field in wanted})
+        if not single_batch:
+            reflect(observation, conflicted, pack, spec, pages, batch, backend,
+                    {field: reason for field, reason in refused.items() if field in wanted})
     if MRZ_NAME_FIELD in from_mrz and MRZ_NAME_FIELD not in observation.grounded and MRZ_NAME_FIELD not in conflicted:
         observation.grounded[MRZ_NAME_FIELD] = from_mrz[MRZ_NAME_FIELD]
     if record is not None:

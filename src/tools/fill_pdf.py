@@ -47,7 +47,18 @@ def run(args: FillPdfInput, ctx: ToolContext) -> ProposalOutput:
         forms = ", ".join(f.form_id for f in pack.procedure.forms) or "none"
         raise ToolError(f"Unknown form {args.form_id!r}. Forms: {forms}")
     filled, missing = form_values(form.fields, ctx.view().values)
+    if form.form_id == "practice_application":
+        countries = pack.procedure.tables.get("visa_free_days", [])
+        for field in ("nationality", "birth_country", "passport_issuing_country"):
+            raw = filled.get(field, "").casefold()
+            for entry in countries:
+                if raw in [alias.casefold() for alias in entry.aliases]:
+                    filled[field] = entry.key
+                    break
     payload = {"form_id": form.form_id, "template": form.template, "values": filled, "missing": missing}
+    if form.stage_id:
+        from src.twin.facts import facts_hash
+        payload["facts_hash"] = facts_hash(ctx.view().values)
     preview = f"{len(filled)} fields filled, missing: {', '.join(missing) or 'none'}"
     return propose(ctx, pack, "fill_pdf", f"Filled form: {form.title}", payload, [], form.stage_id or None, preview)
 

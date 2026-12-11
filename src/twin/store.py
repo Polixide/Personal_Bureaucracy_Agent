@@ -183,8 +183,8 @@ class TwinStore:
             self.ensure_user(fact.user_id)
             conn.execute(
                 """UPDATE facts SET valid_to = ? WHERE user_id = ? AND procedure_id = ? AND field = ?
-                   AND provenance = ? AND source_ref = ? AND valid_to IS NULL""",
-                (now, fact.user_id, fact.procedure_id, fact.field, fact.provenance, fact.source_ref))
+                   AND provenance = ? AND source_ref = ? AND valid_to IS NULL AND (confirmed = 0 OR ? = 1)""",
+                (now, fact.user_id, fact.procedure_id, fact.field, fact.provenance, fact.source_ref, int(fact.confirmed)))
             cursor = conn.execute(
                 """INSERT INTO facts (user_id, procedure_id, field, value_type, value, provenance, source_ref,
                                       page, snippet, confirmed, note, valid_from)

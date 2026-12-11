@@ -447,7 +447,7 @@ def test_checklist_is_proposed_then_written_only_after_approval(page_env):
 def test_sandbox_button_stores_a_simulation_and_explains_the_refusal(page_env):
     seed(page_env)
     page = run_page("details")
-    widget(page.button, "Try this step").click()
+    widget(page.button, "Check official readiness").click()
     page.run()
     assert not page.exception
     assert any("would refuse" in warning.value for warning in page.warning)
@@ -604,3 +604,255 @@ def test_every_value_of_a_document_can_be_corrected_or_filled_in_by_hand(page_en
     with TwinStore(page_env) as store:
         view = service.twin_view(store, IKAMET, "demo-user", date(2026, 11, 28))
     assert view.values["passport_expiry_date"] == date(2028, 1, 31) and view.values["nationality"] == "Italian"
+
+def test_manual_home_pack_choice_keeps_chat(page_env):
+    page=run_page()
+    page.button(key="home_ikamet_first").click().run()
+    assert not page.exception and len(page.chat_input)==1
+    with TwinStore(page_env) as store:
+        assert store.active_procedure("demo-user")=="ikamet_first"
+
+def test_review_case_value_persists_correction(page_env):
+    seed(page_env, application_channel="other")
+    page = run_page()
+    picker = next(w for w in page.selectbox if w.key and w.key.startswith("pick_case_"))
+    picker.select(next(label for label in picker.options if "application channel" in label)).run()
+    editor = next(w for w in page.text_input if w.key and w.key.startswith("case_value_case_"))
+    editor.input("https://e-ikamet.goc.gov.tr/")
+    next(b for b in page.button if b.key and "case_edit_case_" in b.key).click().run()
+    assert not page.exception
+    with TwinStore(page_env) as store:
+        view=service.twin_view(store,IKAMET,"demo-user",date.today())
+        assert view.values["application_channel"] == "https://e-ikamet.goc.gov.tr/"
+
+def test_deferral_is_reversible(page_env):
+    seed(page_env)
+    page=run_page()
+    button=next(w for w in page.button if w.key and w.key.startswith("skip_"))
+    key=button.key.removeprefix("skip_")
+    button.click().run()
+    assert not page.exception
+    second = next(w for w in page.button if w.key and w.key.startswith("skip_"))
+    second_key = second.key.removeprefix("skip_")
+    second.click().run()
+    page.button(key="resume_"+key).click().run()
+    page.button(key="resume_"+second_key).click().run()
+    assert page.button(key="skip_"+second_key)
+    page.button(key="skip_"+second_key).click().run()
+    assert not page.exception and page.button(key="skip_"+key)
+    page.button(key="resume_"+second_key).click().run()
+    widget(page.button, "Checklist of my file").click().run()
+    assert not page.exception and widget(page.button, "Approve")
+
+
+def test_official_completion_advances_the_visible_stage(page_env):
+    from src.document_processing.observations import DocumentObservation, ExtractionResult
+    seed(page_env, exchange_student=True, planned_stay_months=5, permit_type="short_term",
+         is_in_turkiye=True, entered_with_passport=True, application_date="2026-10-11",
+         legal_stay_expiry_date="2026-12-20", application_channel="https://e-ikamet.goc.gov.tr/",
+         passport_expiry_date="2029-01-01", requested_permit_end_date="2027-04-01",
+         application_form_generated=True, application_form_signed=True)
+    with TwinStore(page_env) as store:
+        service.register_upload(store,"demo-user","official","official.pdf",IKAMET.id)
+        service.store_extraction(store,IKAMET,"demo-user","official",ExtractionResult(
+            observations=[DocumentObservation(doc_type="ikamet_application_form",found_by="title")]))
+    page = run_page()
+    assert any("Step 1 of 4" in m.value for m in page.markdown)
+    page.button(key="answer_online_application_completed_0").click().run()
+    assert not page.exception
+    assert any("Step 2 of 4" in m.value for m in page.markdown)
+    page.button(key="answer_fingerprint_step_completed_0").click().run()
+    assert any("Step 3 of 4" in m.value for m in page.markdown)
+
+@pytest.mark.parametrize("missing_stamp_date", [False, True])
+def test_guided_uploads_address_review_and_official_progression(page_env, monkeypatch, missing_stamp_date):
+    """Fixture readings replace the model. Upload, evidence, review, rule and stage paths are real."""
+    from pathlib import Path
+    from src.document_processing.observations import DocumentObservation, ExtractionResult, FactProposal
+    from src.document_processing.extractor import TextPage
+    from src.tools import extract_document
+    from src.pack import coerce_fact
+
+    monkeypatch.setattr(config, "UPLOAD_DIR", page_env.parent / "uploads")
+    home=run_page()
+    home.button(key="home_ikamet_first").click().run()
+    seed(page_env, is_in_turkiye=True, entered_with_passport=True)
+    readings = {
+        "passport_identity_page": {"nationality":"Italian", "passport_expiry_date":"2030-01-01"},
+        "turkiye_entry_stamp": {"latest_entry_date":"2026-10-10"},
+        "student_enrollment_certificate": {"exchange_student":True, "student_id":"SYN123",
+            "program_start_date":"2026-09-01", "program_end_date":"2027-02-01"},
+        "health_insurance_certificate": {"insurance_policy_number":"SYN1234"},
+        "declaration_control_document": {"declaration_control_document_signed":True},
+        "card_fee_receipt": {"fee_receipt_present":True},
+        "address_proof_document": {"address_proof_type":"off_campus_statement","turkey_address":"Sample Mah. Park Sk. No:14/3"},
+        "utility_bill": {"utility_bill_type":"water","turkey_address":"Sample Mah. Park Sk. No:14/4"},
+        "ikamet_application_form": {"permit_type":"short_term","requested_permit_end_date":"2027-02-01"},
+    }
+    if missing_stamp_date:
+        readings["turkiye_entry_stamp"] = {"entry_stamp_present": True}
+        readings["passport_identity_page"]["passport_issue_date"] = "2020-01-01"
+        readings["health_insurance_certificate"].update(holder_name="Example Student", insurance_insurer="Example Insurer",
+            insurance_start_date="2026-09-02", insurance_end_date="2027-07-31", insurance_evidence_type="private_health_insurance")
+        readings["ikamet_application_form"].update(requested_start_date="2026-09-01", requested_end_date="2027-09-18",
+                                                  requested_permit_end_date="2027-09-18")
+    def reader(path, pack, *args, **kwargs):
+        text = Path(path).read_text(encoding="utf8")
+        kind = text.splitlines()[0]
+        facts = [FactProposal(field=k,value=coerce_fact(pack,k,v),from_field=k,page=1,snippet=str(v),
+                              requires_confirmation=kind=="student_enrollment_certificate")
+                 for k,v in readings[kind].items()]
+        obs = DocumentObservation(doc_type=kind,found_by="title",facts=facts,pages=[1])
+        if kind=="ikamet_application_form":
+            obs = extract_document.complete_typed(obs,pack,[TextPage(1,text)],None)
+        return ExtractionResult(observations=[obs])
+    monkeypatch.setattr(extract_document,"extract_file",reader)
+    for kind in readings:
+        if kind=="address_proof_document":
+            route_page=run_page()
+            for _ in range(40):
+                choice=next((r for r in route_page.radio if r.key=="answer_value_address_proof_type"),None)
+                if choice:
+                    choice.set_value(next(label for label in choice.options if "off-campus" in label.lower()))
+                    next(b for b in route_page.button if b.label=="Save" and "answer_address_proof_type" in b.key).click().run()
+                    break
+                skip=next(b for b in route_page.button if b.key and (b.key.startswith(("skip_","defer_"))))
+                skip.click().run()
+            else:
+                pytest.fail("Address pathway was never offered")
+        if kind=="ikamet_application_form" and not missing_stamp_date:
+            practice=run_page()
+            widget(practice.date_input,"Today's date (change it to test deadlines)").set_value(date(2026,12,5)).run()
+            practice.radio(key="applied_demo-user").set_value("No").run()
+            practice.radio(key="route_demo-user").set_value("Practice application").run()
+            for w in practice.text_input:
+                if w.key and w.key.startswith("practice_demo-user_") and not w.value:
+                    w.input("Synthetic")
+            for w in practice.date_input:
+                if w.key and w.key.startswith("practice_demo-user_") and not w.value:
+                    w.set_value(date(2027,2,1) if "requested_permit_end_date" in w.key else date(2026,1,1))
+            for w in practice.radio:
+                if w.key and w.key.startswith("practice_demo-user_"):
+                    w.set_value("yes")
+            next(w for w in practice.checkbox if w.key and w.key.startswith("ack_")).check()
+            widget(practice.button,"Save and check practice application").click().run()
+            widget(practice.button,"Approve").click().run()
+            with TwinStore(page_env) as store:
+                pdf=next(p for p in store.list_proposals("demo-user") if p.tool=="fill_pdf")
+                assert Path(pdf.artifact_path).is_file()
+                assert "online_application_completed" not in service.twin_view(store,IKAMET,"demo-user",date.today()).values
+        page = run_page("documents")
+        content = kind
+        if kind=="ikamet_application_form":
+            content += "\nDeclaration for Short Term Residence Permit Registration Form\nKayıt Tarihi\n(Date of Registration)\n17.10.2026"
+        page.file_uploader[0].upload("synthetic.txt",content.encode(),"text/plain")
+        widget(page.button,"Upload and read").click().run()
+        assert not page.exception
+        if kind in ("student_enrollment_certificate","ikamet_application_form"):
+            widget(page.button,"Confirm all values").click().run()
+        if kind=="utility_bill":
+            page=run_page()
+            editor=widget(page.text_input,"Utility bill address")
+            editor.input("Sample Mah. Park Sk. No:14/3 34956")
+            widget(page.button,"Save utility bill address").click().run()
+            widget(page.button,"I checked both documents: these are the same address").click().run()
+            with TwinStore(page_env) as store:
+                view=service.twin_view(store,IKAMET,"demo-user",date.today())
+                assert view.values["off_campus_addresses_match"] is True
+    page=run_page()
+    if missing_stamp_date:
+        assert any("Step 1 of 4" in m.value for m in page.markdown)
+        with TwinStore(page_env) as store:
+            v = service.twin_view(store,IKAMET,"demo-user",date.today())
+            verdicts = {r.rule_id:r.status for r in app.evaluate_rules(IKAMET,v.fact_map())}
+            assert v.values["online_application_completed"] and v.values["entry_stamp_present"]
+            assert verdicts["R004"] == verdicts["R015"] == "unknown" and verdicts["R031"] == "fail"
+            insurance = next(d for d in store.list_documents("demo-user") if d.doc_type=="health_insurance_certificate")
+        documents = run_page("documents")
+        documents.date_input(key="edit_"+insurance.doc_id+"_insurance_start_date").set_value(date(2026,9,1))
+        documents.form(key="edit_"+insurance.doc_id).button[0].click().run()
+        with TwinStore(page_env) as store:
+            v = service.twin_view(store,IKAMET,"demo-user",date.today())
+            assert next(r.status for r in app.evaluate_rules(IKAMET,v.fact_map()) if r.rule_id=="R031")=="pass"
+            assert v.values["insurance_end_date"] == date(2027,7,31)
+            assert any(f["value"]=="2026-09-02" for f in insurance.observation["facts"])
+        page=run_page()
+        page.container(key="next_task").date_input(key="answer_value_latest_entry_date").set_value(date(2026,10,10))
+        page.form(key="answer_latest_entry_date").button[0].click().run()
+    assert not any(b.key=="answer_online_application_completed_0" for b in page.button)
+    assert any("Step 2 of 4" in m.value for m in page.markdown)
+    with TwinStore(page_env) as store:
+        view=service.twin_view(store,IKAMET,"demo-user",date.today())
+        assert view.values["application_date"]==date(2026,10,17)
+        assert view.values["application_form_generated"] is True
+        assert "fingerprint_step_completed" not in view.values
+    page.button(key="answer_application_form_signed_0").click().run()
+    page.button(key="answer_fingerprint_step_completed_0").click().run()
+    assert any("Step 3 of 4" in m.value for m in page.markdown)
+    page.button(key="answer_scans_sent_to_iro_1").click().run()
+    widget(page.container(key="next_task").button,"Prepare an e-mail with my documents").click().run()
+    assert page.multiselect and page.text_area(key="iro_draft_demo-user_ikamet_first_scans_body").value
+    assert len(page.multiselect[0].value) == 9
+    widget(page.button,"Review draft for approval").click().run()
+    widget(page.button,"Edit draft").click().run()
+    assert len(page.multiselect[0].value) == 9
+    widget(page.text_area,"Message").input("Dear IRO, please review the enclosed documents for my first short-term residence permit.")
+    widget(page.button,"Review draft for approval").click().run()
+    widget(page.button,"Approve").click().run()
+    with TwinStore(page_env) as store:
+        assert service.twin_view(store,IKAMET,"demo-user",date.today()).values["scans_sent_to_iro"] is False
+        from email import policy
+        from email.parser import BytesParser
+        email = next(p for p in store.list_proposals("demo-user") if p.tool == "draft_email" and p.status == "executed")
+        parsed = BytesParser(policy=policy.default).parsebytes(Path(email.artifact_path).read_bytes())
+        assert len(list(parsed.iter_attachments())) == 9
+        assert b"turkiye_entry_stamp" in [part.get_payload(decode=True) for part in parsed.iter_attachments()]
+        assert "please review the enclosed documents" in parsed.get_body().get_content()
+    page.button(key="answer_scans_sent_to_iro_0").click().run()
+    page.button(key="answer_iro_preverification_confirmed_1").click().run()
+    assert widget(page.button,"Prepare an e-mail to IRO")
+    assert any("Step 3 of 4" in m.value for m in page.markdown)
+    page.button(key="answer_iro_preverification_confirmed_2").click().run()
+    assert widget(page.button,"Review documents requested by IRO")
+    page.button(key="answer_iro_preverification_confirmed_0").click().run()
+    assert any("Step 4 of 4" in m.value for m in page.markdown)
+    warnings = " ".join(w.value for w in page.warning)
+    assert "GI number" in warnings and "current IRO submission notice" in warnings
+    assert "window IRO currently accepts" in warnings and "R023" not in warnings
+    page.button(key="answer_submission_arranged_1").click().run()
+    assert widget(page.button,"Prepare an e-mail to IRO")
+    page.button(key="answer_submission_arranged_0").click().run()
+    widget(page.date_input,"Agreed appointment date (optional)").set_value(date.today())
+    widget(page.button,"Save appointment date").click().run()
+    next(b for b in page.button if b.key and "submission_appointment_date" in b.key and b.key.endswith("_add")).click().run()
+    widget(page.button,"Approve").click().run()
+    assert not any(b.key and "submission_appointment_date" in b.key and b.key.endswith("_add") for b in page.button)
+    from datetime import timedelta
+    widget(page.date_input,"Agreed appointment date (optional)").set_value(date.today()+timedelta(days=1))
+    widget(page.button,"Save appointment date").click().run()
+    next(b for b in page.button if b.key and "submission_appointment_date" in b.key and b.key.endswith("_hide")).click().run()
+    page=run_page()
+    assert not any(b.key and "submission_appointment_date" in b.key and b.key.endswith("_add") for b in page.button)
+    page.button(key="answer_submitted_to_iro_0").click().run()
+    page.button(key="answer_permit_received_1").click().run()
+    assert any("waiting for your residence permit" in t.value for t in page.title)
+    page.button(key="answer_permit_received_0").click().run()
+    assert any("residence permit received" in t.value for t in page.title)
+    with TwinStore(page_env) as store:
+        assert service.twin_view(store,IKAMET,"demo-user",date.today()).values["permit_received"] is True
+
+
+def test_bulk_confirmation_withholds_invalid_and_conflicting_candidates():
+    from src.twin.models import Fact
+    from src.twin.facts import FactView
+    doc = TwinDocument(doc_id="id",file_path="certificate.pdf",doc_type="student_enrollment_certificate",
+                       status="analyzed",observation={"found_by":"title"})
+    def fact(name,value,source="id"):
+        return Fact(user_id="demo",procedure_id=IKAMET.id,field=name,value=value,
+                    provenance="document",source_ref=source,confirmed=False)
+    visible = [fact("holder_name","Example Student"),fact("student_certificate_issue_date","invalid"),
+               fact("student_id","SYN001")]
+    view = FactView(unconfirmed=visible+[fact("holder_name","Other Student","other")])
+    assert app.bulk_candidates(IKAMET,view,doc,visible)==[visible[-1]]
+    doc.observation["ambiguous_fields"]=["student_id"]
+    assert not app.bulk_candidates(IKAMET,view,doc,visible)

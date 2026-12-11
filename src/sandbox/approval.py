@@ -6,6 +6,9 @@ twin_to_real event. "Executed" means a FILE was written for the user; nothing is
 paid or submitted by the agent.
 """
 import re
+import mimetypes
+from email.message import EmailMessage
+from email.policy import SMTP
 from datetime import date
 from pathlib import Path
 
@@ -34,12 +37,7 @@ def user_outbox(outbox_dir: Path, user_id: str) -> Path:
     return Path(outbox_dir) / re.sub(r"[^A-Za-z0-9_-]", "_", user_id)
 
 
-def _eml_text(payload: dict) -> str:
-    return (f"To: {payload['to_name']} <{payload['to_email']}>\nSubject: {payload['subject']}\n"
-            "X-Draft-Note: prepared by the Personal Bureaucracy Agent; NOT sent\n\n" + payload["body"] + "\n")
-
-
-def write_artifact(proposal: ProposedAction, pack: Pack, folder: Path) -> Path:
+def write_artifact(proposal: ProposedAction, pack: Pack, folder: Path, attachments=()) -> Path:
     """Write the approved artifact file and return its path."""
     folder.mkdir(parents=True, exist_ok=True)
     payload = proposal.payload
@@ -50,7 +48,17 @@ def write_artifact(proposal: ProposedAction, pack: Pack, folder: Path) -> Path:
         return path
     if proposal.tool == "draft_email":
         path = folder / f"{proposal.action_id}.eml"
-        path.write_text(_eml_text(payload), encoding="utf-8")
+        message = EmailMessage(policy=SMTP)
+        message["To"] = f"{payload['to_name']} <{payload['to_email']}>" if "@" in payload["to_email"] else payload["to_name"]
+        message["Subject"] = payload["subject"]
+        message["X-Unsent"] = "1"
+        message["X-Draft-Note"] = "Prepared locally; NOT sent"
+        message.set_content(payload["body"])
+        for item in attachments:
+            mime = mimetypes.guess_type(item["name"])[0] or "application/octet-stream"
+            major, minor = mime.split("/", 1)
+            message.add_attachment(item["content"], maintype=major, subtype=minor, filename=item["name"])
+        path.write_bytes(message.as_bytes())
         return path
     if proposal.tool == "build_checklist":
         path = folder / f"{proposal.action_id}.md"
@@ -76,12 +84,29 @@ def approve_action(store: TwinStore, packs: dict[str, Pack], user_id: str, actio
         return ApprovalResult(action_id=action_id, status=proposal.status, message=f"Already {proposal.status}")
     pack = packs[proposal.procedure_id]
     allowed, reason = promotion_check(store, pack, user_id, today, proposal.requires_stage)
+    if allowed and proposal.requires_stage and proposal.payload.get("facts_hash"):
+        from src.twin.service import twin_view
+        from src.twin.facts import facts_hash
+        if proposal.payload["facts_hash"] != facts_hash(twin_view(store, pack, user_id, today).values):
+            allowed, reason = False, "This draft uses older facts. Prepare a fresh draft and simulate again."
+    attachments = []
+    if allowed and proposal.tool == "draft_email" and proposal.payload.get("attachments"):
+        from src.tools.draft_email import reviewed_attachments
+        from src.twin.service import twin_view
+        try:
+            reviewed = proposal.payload["attachments"]
+            attachments = reviewed_attachments(store, pack, user_id, twin_view(store, pack, user_id, today).values,
+                                               [item["id"] for item in reviewed], read=True)
+            if [{k: v for k, v in item.items() if k != "content"} for item in attachments] != reviewed:
+                raise ValueError("The attachment list has changed. Prepare a fresh draft.")
+        except (ValueError, OSError) as exc:
+            allowed, reason = False, str(exc)
     if not allowed:
         store.decide_proposal(action_id, "blocked", note=reason)
         store.add_event(Event(user_id=user_id, procedure_id=pack.id, kind="approval_blocked", direction="internal",
                               payload={"action_id": action_id, "reason": reason}))
         return ApprovalResult(action_id=action_id, status="blocked", message=reason)
-    path = write_artifact(proposal, pack, user_outbox(outbox_dir, user_id))
+    path = write_artifact(proposal, pack, user_outbox(outbox_dir, user_id), attachments)
     with store.transaction():
         store.decide_proposal(action_id, "executed", artifact_path=str(path), note=EXECUTED_NOTE)
         store.add_event(Event(user_id=user_id, procedure_id=pack.id, kind="artifact_created", direction="twin_to_real",

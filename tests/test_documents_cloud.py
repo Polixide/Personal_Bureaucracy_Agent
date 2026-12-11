@@ -206,3 +206,13 @@ def test_values_from_pages_the_cloud_transcribed_wait_for_confirmation_except_mr
     assert status == {"holder_name": True, "document_number": False, "issue_date": False, "expiry_date": False}
     assert any("please confirm" in note for note in observation.notes)
     confirm_cloud_readings([observation], pages, None)            # local reading: nothing changes
+
+def test_vision_preserves_bilingual_passport_issue_date():
+    from src.document_processing.vision import check_value, VisionValue
+    from src.pack import load_pack
+    pack = load_pack("ikamet_first")
+    item = VisionValue(field="passport_issue_date", value="17 FEB/FEB 2025")
+    found, checked, issue = check_value(pack, pack.document("passport_identity_page"),
+                                        TextPage(2, "Issue date: 17 FEB/FEB 2025"), item, False)
+    assert str(found.value) == "2025-02-17" and checked and not issue
+    assert found.page == 2 and found.snippet == "Issue date: 17 FEB/FEB 2025"

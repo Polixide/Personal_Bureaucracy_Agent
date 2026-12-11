@@ -121,6 +121,9 @@ RULE_CASES = [
     ("R029", {"submitted_to_iro": True, "tracking_channel": "e_ikamet"}, {"tracking_channel": "email"}),
     ("R030", {"address_proof_type": "title_deed", "utility_bill_present": True},
      {"address_proof_type": "title_deed", "utility_bill_present": False}),
+    ("R031", {"program_start_date":"2026-09-01","program_end_date":"2027-06-30",
+              "requested_end_date":"2027-09-18","insurance_start_date":"2026-08-31","insurance_end_date":"2027-07-31"},
+             {"insurance_start_date":"2026-09-02"}),
 ]
 
 
@@ -179,3 +182,35 @@ def test_needed_fields_leave_out_what_can_no_longer_change_the_verdict():
     missing: set[str] = set()
     evaluate_condition(condition, {"visa": False}, missing)
     assert missing == {"page", "visa_page"}
+
+
+@pytest.mark.parametrize("missing", ["program_start_date","program_end_date","insurance_start_date","insurance_end_date"])
+def test_academic_period_check_requires_both_document_intervals(missing):
+    facts = RULE_CASES[-1][1].copy()
+    del facts[missing]
+    assert verdict("R031",facts) == "unknown"
+
+
+def test_late_policy_start_explains_only_the_uncovered_academic_boundary():
+    from src.agent.briefing import academic_coverage_guidance
+    facts = {**RULE_CASES[-1][1], "insurance_start_date": "2026-09-02"}
+    assert verdict("R031", facts) == "fail"
+    guidance = academic_coverage_guidance({k: coerce_fact(PACK, k, v) for k, v in facts.items()})
+    assert "after the exchange starts" in guidance and "insurer or IRO" in guidance
+    assert "before the exchange ends" not in guidance
+
+
+def test_academic_period_and_permit_verdicts_ground_chat_independently():
+    from src.agent.answer import FinalAnswer, NextAction
+    from src.agent.chat import chat_issues
+    from src.agent.gate1 import GateContext
+    facts = {k:coerce_fact(PACK,k,v) for k,v in RULE_CASES[-1][1].items()}
+    results = evaluate_rules(PACK,facts)
+    gate = GateContext(pack=PACK,results=results,values=facts)
+    early = PACK.stage("official_application").title
+    wrong = FinalAnswer(summary="R031 is UNKNOWN. Send your scans to IRO.")
+    assert {"CLAIM_MISMATCH","PREMATURE_STAGE"} <= {i.code for i in chat_issues(wrong,gate,early)}
+    correct = FinalAnswer(summary="R031 passed. R015 remains unknown. After fingerprinting, send scans to IRO.")
+    assert not chat_issues(correct,gate,early)
+    early_action = NextAction(ref="scans_sent_to_iro",title="Send the scanned documents to IRO")
+    assert any(i.code=="PREMATURE_STAGE" for i in chat_issues(correct.model_copy(update={"next_actions":[early_action]}),gate,early))

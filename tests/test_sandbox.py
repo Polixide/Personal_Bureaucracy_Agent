@@ -185,3 +185,97 @@ def test_stage_bound_action_needs_an_accepted_simulation_on_current_facts(ctx):
     call(ctx, "simulate_submission", {"stage_id": "official_application"})
     executed = approve(ctx, action_id)
     assert executed.status == "executed" and "NOT sent" in open(executed.artifact_path, encoding="utf-8").read()
+
+def test_guided_practice_export_cannot_establish_real_completion(ctx):
+    from src.tools.extract_document import extract_file
+    fields = PACK.stage("prepare_application").required_fields
+    base = dict(APPLICATION_READY)
+    for key in ("application_date","application_channel"):
+        base.pop(key)
+    base["legal_stay_expiry_date"] = "2027-02-20"
+    seed(ctx,base)
+    assert not call(ctx,"simulate_submission",{"stage_id":"prepare_application"}).output["accepted"]
+    typed={f:("2026-01-01" if PACK.field(f).type=="date" else True if PACK.field(f).type=="bool" else "Sample") for f in fields if f not in base}
+    seed(ctx,typed)
+    assert call(ctx,"simulate_submission",{"stage_id":"prepare_application"}).output["accepted"]
+    proposal=call(ctx,"fill_pdf",{"form_id":"practice_application"}).output
+    seed(ctx,{"turkey_address":"Updated sample street"})
+    assert approve(ctx,proposal["action_id"]).status=="blocked"
+    assert call(ctx,"simulate_submission",{"stage_id":"prepare_application"}).output["accepted"]
+    assert approve(ctx,proposal["action_id"]).status=="blocked"
+    fresh=call(ctx,"fill_pdf",{"form_id":"practice_application"}).output
+    result=approve(ctx,fresh["action_id"])
+    assert result.status=="executed"
+    assert "official application evidence" in extract_file(result.artifact_path,PACK).error
+    assert "online_application_completed" not in ctx.view().values
+
+    # The approved draft authorizes a mock appointment only, on the same snapshot.
+    assert call(ctx,"simulate_submission",{"stage_id":"practice_biometrics"}).output["accepted"]
+    assert "fingerprint_step_completed" not in ctx.view().values
+    seed(ctx,{"turkey_address":"Another sample address"})
+    assert not call(ctx,"simulate_submission",{"stage_id":"practice_biometrics"}).output["accepted"]
+
+
+@pytest.mark.parametrize("purpose", ["scans", "appointment", "delivery"])
+def test_iro_message_uses_only_established_personal_information(purpose):
+    from src.tools.draft_email import iro_message
+    subject, body = iro_message(purpose, {"holder_name":"Synthetic Student", "student_id":"SYN123",
+        "exchange_student":True, "iro_preverification_confirmed":True, "submitted_to_iro":True})
+    assert "Synthetic Student" in subject and "SYN123" in body and "exchange student" in body
+    assert body.endswith("Synthetic Student") and "first short-term" in body
+    subject, body = iro_message(purpose, {})
+    assert "My student ID" not in body and "handed in" not in body and "confirmed during" not in body
+
+
+def test_reviewed_originals_are_case_scoped_and_rechecked_at_export(ctx, tmp_path, monkeypatch):
+    import config
+    from email import policy
+    from email.parser import BytesParser
+    from hashlib import sha256
+    from pathlib import Path
+    from src.document_processing.observations import DocumentObservation, ExtractionResult
+    from src.tools import draft_email
+
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path)
+    def upload(user, pack, doc_id, kind, raw):
+        path = tmp_path / (sha256(user.encode() + b"\0" + raw).hexdigest() + ".txt")
+        path.write_bytes(raw)
+        service.register_upload(ctx.store,user,doc_id,str(path),pack.id)
+        service.store_extraction(ctx.store,pack,user,doc_id,ExtractionResult(observations=[
+            DocumentObservation(doc_type=kind,found_by="title")]))
+        return path
+    raw = b"Synthetic passport fixture with original bytes"
+    path = upload(USER, PACK, "id", "passport_identity_page", raw)
+    upload("another", PACK, "foreign", "passport_identity_page", b"Different profile")
+    upload(USER, PACKS["ikamet_extension"], "other_pack", "passport_identity_page", b"Different procedure")
+    upload(USER, PACK, "unrelated", "unknown", b"Synthetic unrelated text")
+    upload(USER, PACK, "removed", "card_fee_receipt", b"Superseded file")
+    service.delete_document(ctx.store,USER,PACK.id,"removed")
+    choices, required, _ = draft_email.attachment_inventory(ctx.store, PACK, USER, {})
+    assert [a["id"] for a in choices] == ["id"] and "utility_bill" not in required
+    # Even a mistakenly classified copy of an existing practice export is excluded.
+    from src.twin.models import ProposedAction
+    demo = b"%PDF-synthetic practice bytes"
+    practice = tmp_path / "approved.pdf"
+    practice.write_bytes(demo)
+    ctx.store.add_proposal(ProposedAction(action_id="practice-test", user_id=USER, procedure_id=PACK.id,
+        title="Practice", tool="fill_pdf", status="executed", artifact_path=str(practice),
+        payload={"form_id":"practice_application"}))
+    ctx.store.decide_proposal("practice-test", "executed", artifact_path=str(practice))
+    original = upload(USER, PACK, "practice-copy", "ikamet_application_form", demo)
+    copy = original.with_suffix(".pdf")
+    original.rename(copy)
+    doc = ctx.store.get_document(USER, "practice-copy")
+    ctx.store.save_document(USER, doc.model_copy(update={"file_path":str(copy)}))
+    assert [a["id"] for a in draft_email.attachment_inventory(ctx.store, PACK, USER, {})[0]] == ["id"]
+    args = dict(subject="Pre-verification", body="Please review the original scan.", to_role="IRO", attachment_ids=["id"])
+    assert not call(ctx, "draft_email", dict(args, attachment_ids=["foreign"])).ok
+    action = call(ctx, "draft_email", args).output["action_id"]
+    assert not ctx.outbox_dir.exists()
+    message = BytesParser(policy=policy.default).parsebytes(Path(approve(ctx, action).artifact_path).read_bytes())
+    assert [a.get_payload(decode=True) for a in message.iter_attachments()] == [raw]
+    action = call(ctx, "draft_email", args).output["action_id"]
+    monkeypatch.setattr(draft_email,"MAX_ATTACHMENT_BYTES",2)
+    assert not call(ctx,"draft_email",args).ok
+    path.unlink()
+    assert approve(ctx,action).status == "blocked"

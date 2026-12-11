@@ -202,7 +202,9 @@ def test_a_question_an_exemption_makes_unnecessary_is_not_asked():
     assert "visa_page_present" not in asked_now(briefing_with({}, []))                       # the passport decides
     italian = briefing_with(ITALIAN_PASSPORT, ["passport_identity_page"])         # entry stamp not read yet
     assert "visa_page_present" not in {q.field for q in italian.questions}           # not needed at all
-    assert "fee_payment_required" in asked_now(briefing_with({}, []))     # it decides whether the receipt is needed
+    briefing = briefing_with({}, [])
+    assert {"fee_payment_required", "single_entry_visa_fee_required", "financial_capacity_declared"}.isdisjoint(
+        q.field for q in briefing.questions + briefing.later)
 
 
 @pytest.mark.parametrize("printed", ["ITALIANA", "Repubblica Italiana", "DEUTSCH", "FRANÇAISE", "ESPAÑOLA",

@@ -91,6 +91,10 @@ Each turn you receive:
 - STATE: computed by code from the user's documents and answers. It says where the user is, which requirements
   are met or not, the open questions (with their field names), values waiting for the user's check, actions
   waiting for approval, and the PLAN (ordered steps, each with a ref). STATE is always right.
+  Use STATE.official_stage and current_stage_requirements for the immediate next action. Later stages are
+  previews only. A ready upload can still lack a needed field. Report each insurance_checks verdict separately:
+  enrollment dates, requested-period dates and evidence type answer different questions. An unknown exemption
+  is not a failed policy. Do not call insurance a stage blocker unless the stage requires that rule.
   STATE.known_facts are the user's values (from confirmed documents and answers); STATE.computed_by_code names those
   that code computed from others, for example a deadline (legal_stay_expiry_date = entry date + the visa-free days
   of the user's nationality). USE them: answer with the user's own dates and values. If a value the question needs
@@ -192,9 +196,31 @@ class ChatReply(BaseModel):
 
 
 # ---------------------------------------------------------------- gate --
-def chat_issues(answer: FinalAnswer, gate: gate1.GateContext) -> list[Issue]:
+def chat_issues(answer: FinalAnswer, gate: gate1.GateContext, stage_title: str = "") -> list[Issue]:
     """Gate 1 for a chat reply (see the module docstring for what differs)."""
-    return [issue for issue in gate1.verify(answer, gate) if issue.code not in SKIPPED_CHECKS]
+    issues = [issue for issue in gate1.verify(answer, gate) if issue.code not in SKIPPED_CHECKS]
+    stages = [s for s in gate.pack.procedure.stages if s.completion_fact] if gate.pack else []
+    current = next((i for i,s in enumerate(stages) if s.title == stage_title), None)
+    if current is not None:
+        later = {key for stage in stages[current+1:] for key in (stage.id, stage.completion_fact)}
+        if any(a.ref in later for a in answer.next_actions):
+            issues.append(Issue(code="PREMATURE_STAGE", message=f"Give the next action for {stage_title}."))
+        if "iro_preverification_confirmed" in later:
+            immediate = r"(?im)(?:^|[.!?]\s+)(?:[-*]\s*|\d+[.)]\s*)?(?:(?:your next step is to|you should(?: now)?|now|next[:,]?)\s+)?(?:send|e-?mail|submit)\b[^.?!\n]{0,80}\b(?:scans?|scanned documents|documents)\b[^.?!\n]{0,35}\bIRO\b"
+            if any(re.search(immediate, text) for text in [answer.summary, *(a.title for a in answer.next_actions)]):
+                issues.append(Issue(code="PREMATURE_STAGE", message=f"IRO pre-verification comes later. Address {stage_title} first."))
+    # A model can state a verdict in prose without emitting a structured claim.
+    for result in gate.results:
+        rule = gate.pack.rule(result.rule_id) if gate.pack else None
+        if rule and rule.category == "insurance":
+            reported = re.findall(rf"\b{re.escape(rule.rule_id)}\b[ \t*:`-]*(?:is |remains )?(pass(?:ed)?|fail(?:ed)?|unknown)\b",
+                                  answer.summary, re.I)
+            for word in reported:
+                status = {"passed":"pass","failed":"fail"}.get(word.lower(),word.lower())
+                if status != result.status:
+                    issues.append(Issue(code="CLAIM_MISMATCH", item=result.rule_id,
+                                        message=f"The current {result.rule_id} verdict is {result.status}."))
+    return issues
 
 
 def labelled(answer: FinalAnswer, gate: gate1.GateContext) -> FinalAnswer:
@@ -383,7 +409,8 @@ class ChatAgent(Orchestrator):
         gate = self.gate()
         answer = informational(labelled(FinalAnswer.model_validate(state["final"]), gate), self.ctx,
                                self.known_passages())
-        issues, by, update = chat_issues(answer, gate), "Gate 1", {}
+        briefing = current_briefing(self.ctx)
+        issues, by, update = chat_issues(answer, gate, briefing.official_stage if briefing else ""), "Gate 1", {}
         if not issues and self.review and not state.get("reviewed"):
             self.say("Re-reading the answer against your state (self-review)")
             issues, calls = self_review(self.backend, self.review_state(), self.known_passages(), self.message,
@@ -526,6 +553,12 @@ def chat_intro(message: str, ctx: ToolContext, briefing: Briefing | None, histor
     if briefing is not None:
         state: dict[str, Any] = state_for_model(briefing)
         state["can_prepare"] = can_prepare(ctx)
+        for form in ctx.pack().procedure.forms:
+            if form.stage_id and ctx.pack().stage(form.stage_id).required_fields:
+                stage = ctx.pack().stage(form.stage_id)
+                state["assisted_preparation"] = {"stage":stage.id, "form_id":form.form_id,
+                    "missing": [f for f in stage.required_fields if not briefing.known.get(f)],
+                    "instruction": "For a requested correction, propose the corrected value using the existing statement tool and ask for human confirmation. Explain any remaining source conflict. When relevant, offer the assisted worksheet or official form upload. Check missing facts, then simulate_submission and propose fill_pdf. Approval exports a practice file only."}
     else:
         state = {"active_procedure": None, "available": {pid: pack.procedure.title for pid, pack in ctx.packs.items()},
                  "note": "No procedure matches yet. If one of the available procedures fits, call search_procedures. "
@@ -553,14 +586,23 @@ def can_prepare(ctx: ToolContext) -> list[dict]:
         [{"tool": "draft_email", "to_role": contact.role} for contact in pack.procedure.contacts]
 
 
-def current_briefing(ctx: ToolContext) -> Briefing | None:
+def current_briefing(ctx: ToolContext, view=None, results=None) -> Briefing | None:
     """The briefing of the active procedure, computed now (None without a procedure)."""
     pack = ctx.pack()
     if pack is None:
         return None
-    view = ctx.view()
-    return build_briefing(pack, ctx.store.list_documents(ctx.user_id), ctx.store.list_proposals(ctx.user_id),
-                          view, current_results(ctx))
+    view = view if view is not None else ctx.view()
+    briefing = build_briefing(pack, ctx.store.list_documents(ctx.user_id), ctx.store.list_proposals(ctx.user_id),
+                              view, current_results(ctx) if results is None else results)
+    from src.twin.facts import facts_hash
+    for step in briefing.steps[:]:
+        stage = pack.stage(step.ref) if step.kind == "try" else None
+        if stage and stage.approved_practice_form:
+            last = ctx.store.latest_simulation(ctx.user_id, pack.id, stage.id)
+            if last and last.accepted and last.facts_hash == facts_hash(view.values):
+                briefing.steps.remove(step)
+                briefing.practice_status = "Practice application and biometric rehearsal completed."
+    return briefing
 
 
 def deterministic_reply(ctx: ToolContext) -> FinalAnswer:

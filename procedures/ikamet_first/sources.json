@@ -90,5 +90,24 @@
     "organization": "Republic of Türkiye Ministry of Foreign Affairs",
     "notes": "Which nationalities need a visa and how long visa-free stays last.",
     "content_sha256": "701370c481dcdc5ee81498152570a0004cd93ff3855600b922efdad828eca763"
+  },
+  {
+    "source_id": "SAB_ISS_OFF_CAMPUS_2026",
+    "title": "For the exchange students who stay off campus",
+    "url": "",
+    "retrieved_at": "2026-10-01",
+    "authority": "sabanci_operational",
+    "organization": "Sabancı University International Student Services",
+    "notes": "Institutional email, 1 October 2026. Scoped to off-campus exchange students.",
+    "content_sha256": "f704355ee4a9397df86af77d3fdca1abba01ebd2c1228e6e23708081c16c42c1"
+  },
+  {
+    "source_id": "SAB_EXCHANGE_HEALTH_INSURANCE",
+    "title": "Health insurance for exchange students",
+    "url": "https://iro.sabanciuniv.edu/en/exchange-students-guide/health-insurance",
+    "retrieved_at": "2026-11-20",
+    "authority": "sabanci_operational",
+    "organization": "Sabancı University International Relations Office",
+    "content_sha256": "36b95cc95bb06be444695d6c1a730ce013721df14795c6a9cc7ce4a43b34fee7"
   }
 ]

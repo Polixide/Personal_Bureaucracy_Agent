@@ -99,6 +99,7 @@
   "stages": [
     {
       "id": "official_application",
+      "completion_fact": "online_application_completed",
       "title": "Online e-İkamet application",
       "requires": [
         "R001",
@@ -111,6 +112,7 @@
     },
     {
       "id": "fingerprint",
+      "completion_fact": "fingerprint_step_completed",
       "title": "Fingerprint / GI step",
       "requires": [
         "R005",
@@ -119,6 +121,7 @@
     },
     {
       "id": "iro_preverification",
+      "completion_fact": "iro_preverification_confirmed",
       "title": "Send scans to IRO for pre-verification",
       "requires": [
         "R020"
@@ -126,6 +129,7 @@
     },
     {
       "id": "iro_submission",
+      "completion_fact": "submitted_to_iro",
       "title": "Physical file submission at IRO",
       "requires": [
         "R023",
@@ -133,9 +137,137 @@
         "R025",
         "R026"
       ]
+    },
+    {
+      "id": "practice_biometrics",
+      "title": "Rehearse the fingerprint and face-scan appointment",
+      "approved_practice_form": "practice_application",
+      "required_fields": ["biometric_photo"],
+      "requires": []
+    },
+    {
+      "id": "prepare_application",
+      "date_order": {"passport_issue_date":"passport_expiry_date", "requested_start_date":"requested_permit_end_date", "current_date":"legal_stay_expiry_date", "practice_application_date":"legal_stay_expiry_date"},
+      "title": "Prepare a local practice application",
+      "requires": [
+        "R001",
+        "R002",
+        "R003",
+        "R006"
+      ],
+      "required_fields": [
+        "holder_name",
+        "nationality",
+        "passport_or_foreign_id",
+        "passport_issue_date",
+        "passport_expiry_date",
+        "passport_type",
+        "passport_issuing_country",
+        "passport_issuing_authority",
+        "birth_date",
+        "father_name",
+        "mother_name",
+        "gender",
+        "birth_country",
+        "marital_status",
+        "stay_reason",
+        "turkey_address",
+        "contact_email",
+        "turkey_phone",
+        "requested_start_date",
+        "requested_permit_end_date",
+        "biometric_photo",
+        "given_names",
+        "family_name",
+        "practice_acknowledged"
+      ]
     }
   ],
   "fields": [
+    {
+      "name": "given_names",
+      "type": "str",
+      "question": "Given names as printed on your passport"
+    },
+    {
+      "name": "family_name",
+      "type": "str",
+      "question": "Family name as printed on your passport"
+    },
+    {
+      "name": "practice_acknowledged",
+      "type": "bool",
+      "question": "I understand that this is a practice application and will not be submitted to the official residence permit system."
+    },
+    {
+      "name": "passport_type",
+      "type": "str",
+      "question": "Passport type"
+    },
+    {
+      "name": "passport_issuing_country",
+      "type": "str",
+      "question": "Passport issuing country"
+    },
+    {
+      "name": "passport_issuing_authority",
+      "type": "str",
+      "question": "Passport issuing authority"
+    },
+    {
+      "name": "birth_date",
+      "type": "date",
+      "question": "Birth date"
+    },
+    {
+      "name": "father_name",
+      "type": "str",
+      "question": "Father's name"
+    },
+    {
+      "name": "mother_name",
+      "type": "str",
+      "question": "Mother's name"
+    },
+    {
+      "name": "gender",
+      "type": "str",
+      "question": "Gender"
+    },
+    {
+      "name": "birth_country",
+      "type": "str",
+      "question": "Country of birth"
+    },
+    {
+      "name": "marital_status",
+      "type": "str",
+      "question": "Marital status"
+    },
+    {
+      "name": "stay_reason",
+      "type": "str",
+      "question": "Reason for stay"
+    },
+    {
+      "name": "utility_bill_type",
+      "type": "str",
+      "ask": "never",
+      "choices": {
+        "Water": "water",
+        "Gas": "gas",
+        "Electricity": "electricity"
+      }
+    },
+    {
+      "name":"confirmed_address_pair","type":"str","ask":"never"
+    },
+    {
+      "name": "off_campus_addresses_match",
+      "type": "bool",
+      "ask": "never"
+    },
+    {"name":"passport_issue_date","type":"date","question":"What issue date is printed on your passport?"},
     {
       "name": "nationality",
       "type": "str",
@@ -252,6 +384,7 @@
     },
     {
       "name": "application_form_signed",
+      "ask_after": "application_form_generated",
       "type": "bool",
       "question": "Have you signed the printed application form?"
     },
@@ -297,16 +430,20 @@
     },
     {
       "name": "single_entry_visa_fee_required",
+      "ask": "later",
       "type": "bool",
       "question": "Do you have to pay the single-entry visa fee? (Ask IRO if you are not sure.)"
     },
     {
       "name": "single_entry_visa_fee_receipt_present",
+      "ask_after": "single_entry_visa_fee_required",
       "type": "bool",
       "question": "Do you have the receipt of the single-entry visa fee?"
     },
     {
       "name": "financial_capacity_declared",
+      "ask": "later",
+      "ask_after": "application_form_generated",
       "type": "bool",
       "question": "Have you declared on the application form that you have enough money for your stay?"
     },
@@ -324,6 +461,7 @@
     },
     {
       "name": "insurance_exempt",
+      "alternative_document": "health_insurance_certificate",
       "type": "bool",
       "question": "Do you have an official document that exempts you from health insurance?"
     },
@@ -357,6 +495,7 @@
     },
     {
       "name": "declaration_control_document_signed",
+      "ask_after": "declaration_control_document_present",
       "type": "bool",
       "question": "Have you signed the declaration control document?"
     },
@@ -396,6 +535,10 @@
       "question": "Is there a GI number on your application form (after the fingerprint step)?",
       "ask": "later"
     },
+    {"name":"submission_arranged","type":"bool","question":"Have you arranged your physical document submission with IRO?","ask":"later"},
+    {"name":"submission_appointment_date","type":"date","question":"Submission appointment date, if known","ask":"later"},
+    {"name":"permit_received","type":"bool","question":"Have you received your residence permit?","ask":"later"},
+    {"name":"iro_requested_corrections","type":"bool","question":"Did IRO request corrections?","ask":"later"},
     {
       "name": "submitted_to_iro",
       "type": "bool",
@@ -403,10 +546,16 @@
       "ask": "later"
     },
     {
+      "name": "planned_application_date",
+      "type": "date",
+      "question": "When do you plan to apply?"
+    },
+    {
       "name": "application_date",
       "type": "date",
-      "question": "On which day do you plan to fill in the online application?"
+      "question": "On which day did you complete the official online application?"
     },
+    {"name":"practice_application_date","type":"date","question":"Practice application date","ask":"never"},
     {
       "name": "legal_stay_expiry_date",
       "type": "date",
@@ -513,7 +662,7 @@
     {
       "name": "application_channel",
       "type": "str",
-      "question": "Where will you fill in the application?",
+      "question": "Was this application completed through the official e-İkamet portal?",
       "choices": {
         "Online at e-ikamet.goc.gov.tr (the official site)": "https://e-ikamet.goc.gov.tr/",
         "Another way": "other"
@@ -539,6 +688,7 @@
         "Dorm certificate from the dormitory office": "dorm_certificate",
         "Rental agreement in my name (kira sözleşmesi)": "rental_agreement",
         "Notarized commitment from the person I stay with (taahhütname)": "notarized_commitment",
+        "Sabancı off-campus exchange address statement": "off_campus_statement",
         "Title deed of my own home": "title_deed",
         "Something else (for example only an Airbnb booking)": "other"
       },
@@ -730,12 +880,25 @@
         "policy number",
         "police no",
         "insured person"
+      ],
+      "review_fields": [
+        "holder_name",
+        "insurance_policy_number",
+        "insurance_insurer",
+        "insurance_start_date",
+        "insurance_end_date"
       ]
     },
     {
       "doc_type": "ikamet_application_form",
       "description": "IKAMET / online residence-permit application form",
       "extracts": [
+        {
+          "field": "application_date"
+        },
+        {
+          "field": "application_channel"
+        },
         {
           "field": "holder_name",
           "from_field": "applicant_name"
@@ -798,6 +961,37 @@
         {
           "field": "passport_id_page_present",
           "from_field": "identity_page_present"
+        },
+        {
+          "field": "passport_issue_date"
+        },
+        {
+          "field": "given_names",
+          "requires_confirmation": true
+        },
+        {
+          "field": "family_name",
+          "requires_confirmation": true
+        },
+        {
+          "field": "gender",
+          "requires_confirmation": true
+        },
+        {
+          "field": "birth_date",
+          "requires_confirmation": true
+        },
+        {
+          "field": "passport_type",
+          "requires_confirmation": true
+        },
+        {
+          "field": "passport_issuing_country",
+          "requires_confirmation": true
+        },
+        {
+          "field": "passport_issuing_authority",
+          "requires_confirmation": true
         }
       ],
       "titles": [
@@ -815,7 +1009,11 @@
         "nationality",
         "place of birth"
       ],
-      "mrz": "passport"
+      "mrz": "passport",
+      "review_fields": [
+        "passport_issue_date",
+        "passport_expiry_date"
+      ]
     },
     {
       "doc_type": "turkiye_entry_stamp",
@@ -919,7 +1117,7 @@
     },
     {
       "doc_type": "address_proof_document",
-      "description": "Address proof: dorm certificate, rental agreement (kira sözleşmesi) or notarized commitment (taahhütname)",
+      "description": "Address proof: dorm certificate, rental agreement (kira sözleşmesi) or notarized commitment (taahhütname) or the Sabancı off-campus exchange address statement",
       "extracts": [
         {
           "field": "turkey_address",
@@ -928,7 +1126,20 @@
         },
         {
           "field": "address_proof_type",
-          "from_field": "document_kind"
+          "from_field": "document_kind",
+          "heading_values": {
+            "Sabancı off-campus address statement": "off_campus_statement",
+            "Exchange address declaration": "off_campus_statement",
+            "exchange adres deklarasyon": "off_campus_statement"
+          },
+          "phrase_groups": {
+            "off_campus_statement": [
+              "Sabancı",
+              "öğrenci",
+              "adres bilgilerim",
+              "beyan ederim"
+            ]
+          }
         }
       ],
       "titles": [
@@ -942,7 +1153,10 @@
         "dormitory certificate",
         "yurt belgesi",
         "barinma belgesi",
-        "residence certificate"
+        "residence certificate",
+        "Sabancı off-campus address statement",
+        "Exchange address declaration",
+        "exchange adres deklarasyon"
       ],
       "keywords": [
         "kiraya veren",
@@ -958,12 +1172,15 @@
         "noter",
         "notary",
         "room number",
-        "oda no"
+        "oda no",
+        "adres bilgilerim",
+        "address in istanbul",
+        "adres oldugunu beyan"
       ]
     },
     {
       "doc_type": "utility_bill",
-      "description": "Recent utility bill for your address (electricity, water, natural gas or landline): needed with a title deed",
+      "description": "Utility bill for your address (water or gas for the off-campus exchange statement)",
       "extracts": [
         {
           "field": "turkey_address",
@@ -977,6 +1194,17 @@
         {
           "field": "utility_bill_present",
           "from_field": "bill_present"
+        },
+        {
+          "field": "utility_bill_type",
+          "heading_values": {
+            "Water bill": "water",
+            "Su faturası": "water",
+            "Gas bill": "gas",
+            "Doğalgaz faturası": "gas",
+            "Electricity bill": "electricity",
+            "Elektrik faturası": "electricity"
+          }
         }
       ],
       "titles": [
@@ -1006,6 +1234,24 @@
     }
   ],
   "derived": [
+    {"field":"entry_stamp_present","op":"document_complete","doc_type":"turkiye_entry_stamp"},
+    {"field":"turkey_entry_page_present","op":"document_complete","doc_type":"turkiye_entry_stamp"},
+    {"field":"utility_bill_present","op":"document_complete","doc_type":"utility_bill"},
+    {"field":"fee_receipt_present","op":"document_complete","doc_type":"card_fee_receipt"},
+    {"field":"fee_payment_required","op":"true_if_all","args":["exchange_student"]},
+    {"field":"passport_id_page_present","op":"document_complete","doc_type":"passport_identity_page"},
+    {"field":"declaration_control_document_present","op":"document_complete","doc_type":"declaration_control_document"},
+    {
+      "field": "off_campus_addresses_match",
+      "op": "matching_document_values",
+      "args": [
+        "turkey_address"
+      ],
+      "doc_types": [
+        "address_proof_document",
+        "utility_bill"
+      ]
+    },
     {
       "field": "current_date",
       "op": "today"
@@ -1042,6 +1288,7 @@
       "field": "application_form_generated",
       "op": "document_complete",
       "doc_type": "ikamet_application_form",
+      "alternative_required": ["application_date", "application_channel"],
       "required": [
         "applicant_name",
         "passport_or_foreign_id",
@@ -1073,6 +1320,7 @@
     {
       "field": "missing_required_documents_count",
       "op": "missing_documents",
+      "extra_doc_by_choice": {"address_proof_type":{"off_campus_statement":"utility_bill"}},
       "doc_types": [
         "student_enrollment_certificate",
         "health_insurance_certificate",
@@ -1087,6 +1335,7 @@
     {
       "field": "all_core_documents_present",
       "op": "documents_complete",
+      "extra_doc_by_choice": {"address_proof_type":{"off_campus_statement":"utility_bill"}},
       "doc_types": [
         "student_enrollment_certificate",
         "health_insurance_certificate",
@@ -1107,6 +1356,7 @@
     {
       "field": "legal_stay_expiry_date",
       "op": "add_days",
+      "skip_if_true": "visa_required",
       "args": ["latest_entry_date", "visa_free_days"]
     },
     {
@@ -1637,6 +1887,38 @@
         "permit_end": "requested_permit_end_date",
         "insurance_end": "insurance_end_date",
         "institution": "institution"
+      }
+    },
+    {
+      "form_id": "practice_application",
+      "title": "Sandbox application preparation",
+      "template": "forms/practice_application.pdf",
+      "stage_id": "prepare_application",
+      "fields": {
+        "holder_name": "holder_name",
+        "nationality": "nationality",
+        "passport_or_foreign_id": "passport_or_foreign_id",
+        "passport_issue_date": "passport_issue_date",
+        "passport_expiry_date": "passport_expiry_date",
+        "passport_type": "passport_type",
+        "passport_issuing_country": "passport_issuing_country",
+        "passport_issuing_authority": "passport_issuing_authority",
+        "birth_date": "birth_date",
+        "father_name": "father_name",
+        "mother_name": "mother_name",
+        "gender": "gender",
+        "birth_country": "birth_country",
+        "marital_status": "marital_status",
+        "stay_reason": "stay_reason",
+        "turkey_address": "turkey_address",
+        "contact_email": "contact_email",
+        "turkey_phone": "turkey_phone",
+        "requested_start_date": "requested_start_date",
+        "requested_permit_end_date": "requested_permit_end_date",
+        "biometric_photo": "biometric_photo",
+        "given_names": "given_names",
+        "family_name": "family_name",
+        "practice_acknowledged": "practice_acknowledged"
       }
     }
   ]

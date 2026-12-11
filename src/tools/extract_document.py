@@ -22,7 +22,7 @@ from config import CLOUD_DOCUMENT_MAX_INPUT_CHARS, VISION_ENABLED
 
 from src.document_processing import processor as document_processor
 from src.document_processing.extractor import TextPage, extract_pages
-from src.document_processing.generic import extract_generic
+from src.document_processing.generic import extract_generic, mrz_grounded
 from src.document_processing.grounding import GroundedValue, grounded_values
 from src.document_processing.observations import DocumentObservation, ExtractionResult, FactProposal
 from src.document_processing.segment import Segment, segment_pages
@@ -125,6 +125,24 @@ def generic_observation(pack: Pack, spec_type: str, pages: list[TextPage], backe
                         found_by: str) -> DocumentObservation:
     """A pack document without a typed schema: MRZ and checked model proposals (src/document_processing/generic.py)."""
     generic = extract_generic(pages, pack.document(spec_type), pack, backend)
+    from src.document_processing.segment import folded
+    for mapping in pack.document(spec_type).extracts:
+        matches = [(value, page.number, line.strip()) for label, value in mapping.heading_values.items()
+                   for page in pages for line in page.text.splitlines() if folded(line) == folded(label)]
+        for value, phrases in mapping.phrase_groups.items():
+            for page in pages:
+                if phrases and all(folded(phrase) in folded(page.text) for phrase in phrases):
+                    lines = [line for line in page.text.splitlines() if any(folded(phrase) in folded(line) for phrase in phrases)]
+                    if lines:
+                        matches.append((value, page.number, "\n".join(lines)))
+        distinct = {value for value, _, _ in matches}
+        if len(distinct) > 1:
+            generic.grounded.pop(mapping.source_field(), None)
+            generic.issues.append(f"Conflicting printed values for {mapping.source_field()}; review the document.")
+        elif len(distinct) == 1:
+            value, number, quote = matches[0]
+            name = mapping.source_field()
+            generic.grounded[name] = GroundedValue(name=name, value=value, snippet=quote, page=number)
     facts, issues = facts_from_grounded(pack, spec_type, generic.grounded)
     if backend is None:
         issues.append("No language model available: only machine-readable values were read")
@@ -150,8 +168,23 @@ def read_part(path: Path, pages: list[TextPage], pack: Pack, segment: Segment, b
     hint = segment.doc_type if trusted else None
     observations = []
     for info in _typed_infos(path, pages, hint, processor, bundle):
+        # A model citation may be wrong even when deterministic reconciliation
+        # found the exact field on another page. Recheck against the actual input.
+        from src.document_processing.evidence import snippet_in_source
+        for field, quote in info.source_snippets.items():
+            value = info.model_dump(mode="json").get(field)
+            roles = {field, "name"} if field in {"holder_name", "applicant_name"} else {field}
+            expected = str(value).lower() if isinstance(value, bool) else value
+            verified = {e.page_number for e in info.source_evidence
+                        if e.field in roles and e.normalized_value == expected and e.snippet == quote
+                        and any(page.number == e.page_number and snippet_in_source(quote,page.text) for page in pages)}
+            if len(verified) == 1 and value is not None and field not in info.ambiguous_fields:
+                info.source_pages[field] = next(iter(verified))
+                info.validation_issues = [issue for issue in info.validation_issues if issue not in {
+                    f"{field}: source page could not be verified",
+                    f"{field}: model source snippet not found or does not support the field; manual review needed"}]
         observation = observe_typed(pack, info)
-        observation.pages = sorted(info.selected_pages) if getattr(info, "selected_pages", None) else numbers
+        observation.pages = sorted(set(info.selected_pages) | {fact.page for fact in observation.facts if fact.page}) or numbers
         observation.found_by = segment.how if hint else "model"
         observations.append(complete_typed(observation, pack, pages, backend))
     return observations
@@ -165,13 +198,64 @@ def complete_typed(observation: DocumentObservation, pack: Pack, pages: list[Tex
     user must confirm, because the typed processor's stricter label checks did not accept them.
     """
     spec = pack.document(observation.doc_type)
-    if spec is None or backend is None:
+    if spec is None:
+        return observation
+    from_mrz, _ = mrz_grounded(pages, spec, pack)
+    additional = {k:v for k,v in from_mrz.items() if k not in observation.grounded and k not in observation.ambiguous_fields}
+    facts, issues = facts_from_grounded(pack, spec.doc_type, additional)
+    observation.grounded.update(additional)
+    observation.facts.extend(facts)
+    observation.issues.extend(issues)
+    if observation.doc_type in {"ikamet_application_form", "health_insurance_certificate"}:
+        from src.document_processing.evidence import normalized, source_date
+        import re
+        printed = {}
+        for page in pages:
+            lines = [line.strip() for line in page.text.splitlines() if line.strip()]
+            for index, line in enumerate(lines):
+                text = " ".join(normalized(line.strip()).split())
+                key = value = None
+                if observation.doc_type == "ikamet_application_form":
+                    if (re.search(r"(?<![a-z0-9.-])e-ikamet\.goc\.gov\.tr(?=/|\s|$)", text)
+                            or re.fullmatch(r"declaration for short[ -]term residence permit registration form", text)):
+                        key,value = "application_channel","https://e-ikamet.goc.gov.tr/"
+                    label = r"(?:registration date|application date|date of application|basvuru tarihi|muracaat tarihi|kayit tarihi|date of registration)"
+                    match = re.fullmatch(rf"\(?{label}\)?(?:\s*[/(-]\s*{label}\)?)?\s*:?\s*(.*)", text)
+                    if match:
+                        raw = match.group(1)
+                        if not raw and index + 1 < len(lines):
+                            raw = lines[index + 1]
+                            line += "\n" + raw
+                            if re.fullmatch(rf"\(?{label}\)?", normalized(raw)) and index + 2 < len(lines):
+                                raw = lines[index + 2]
+                                line += "\n" + raw
+                        raw = re.sub(r"\s+\d{1,2}:\d{2}(?::\d{2})?$", "", raw.strip())
+                        key,value = "application_date",source_date(raw)
+                elif re.fullmatch(r"(?:private health insurance(?: policy| certificate)?|ozel saglik sigortasi(?: policesi)?)",text):
+                    key,value = "insurance_evidence_type","private_health_insurance"
+                if value and pack.field(key):
+                    printed.setdefault(key, []).append((value, page.number, line))
+        for key, matches in printed.items():
+            if len({m[0] for m in matches}) == 1:
+                value, number, quote = matches[0]
+                observation.facts.append(FactProposal(field=key,value=coerce_fact(pack,key,value),from_field=key,page=number,
+                                                      snippet=quote,requires_confirmation=True))
+    if backend is None:
         return observation
     have = {fact.from_field for fact in observation.facts} | set(observation.ambiguous_fields)
     wanted = [extract.source_field() for extract in spec.extracts if extract.source_field() not in have]
     if not wanted:
         return observation
-    generic = extract_generic(pages, spec, pack, backend, only=wanted)
+    if observation.doc_type == "health_insurance_certificate":
+        wanted = [e.source_field() for e in spec.extracts if e.field in (*spec.review_fields, "holder_name") and e.source_field() in wanted]
+        if not wanted:
+            return observation
+        chunks = document_processor.select_chunks(pages, observation.doc_type)
+        # A selected chunk can start beyond the policy summary. Keep the page
+        # numbers and permit both bounded batches when a field spans pages.
+        generic = extract_generic(chunks, spec, pack, backend, only=wanted)
+    else:
+        generic = extract_generic(pages, spec, pack, backend, only=wanted)
     extra, issues = facts_from_grounded(pack, spec.doc_type, generic.grounded)
     known = {fact.field for fact in observation.facts}
     extra = [fact.model_copy(update={"requires_confirmation": True}) for fact in extra if fact.field not in known]
@@ -307,6 +391,8 @@ def extract_file(path: str | Path, pack: Pack, doc_type: str | None = None, back
     transcriber = CloudTranscriber(backend) if is_cloud_backend(backend) else None
     try:
         read = extract_pages(path, transcriber.read) if transcriber else extract_pages(path)
+        if any("SANDBOX / DEMO" in page.text and "NOT AN OFFICIAL APPLICATION" in page.text for page in read):
+            return ExtractionResult(error="This practice PDF cannot serve as official application evidence.")
         pages = [page for page in read if not only_pages or page.number in only_pages]
         if not pages:
             return ExtractionResult(error=f"The file has none of the pages {only_pages}")
@@ -343,6 +429,12 @@ def run(args: ExtractDocumentInput, ctx: ToolContext) -> ExtractDocumentOutput:
     saved = service.store_extraction(ctx.store, pack, ctx.user_id, args.doc_id, result)
     observations = result.observations or [None]
     rows = [_row(doc, obs) for doc, obs in zip(saved, observations)]
+    # Report the same operative pending state that Next Step sees, including
+    # inventory-derived presence and previously reviewed source corrections.
+    pending = {(f.source_ref, f.field) for f in ctx.view().unconfirmed}
+    for row in rows:
+        for fact in row.facts:
+            fact.needs_confirmation = (row.doc_id, fact.field) in pending
     return ExtractDocumentOutput(documents=rows, error=result.error)
 
 

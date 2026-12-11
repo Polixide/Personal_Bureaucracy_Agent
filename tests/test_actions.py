@@ -57,3 +57,6 @@ def test_an_approved_reminder_is_not_offered_again(store, tmp_path):
     action_id = run_tool(build_registry(), reminder.tool, reminder.args, ctx, "orchestrator").output["action_id"]
     assert approve_action(store, load_all_packs(), USER, action_id, TODAY, tmp_path).status == "executed"
     assert not any(s.tool == "create_ics" for s in found(store))
+    seed(store, {"legal_stay_expiry_date": "2026-12-22"})
+    updated = next(s for s in found(store) if s.tool == "create_ics")
+    assert updated.reminder_date == date(2026, 12, 22) and not updated.pending

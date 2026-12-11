@@ -17,7 +17,7 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 from config import CLOUD_IMAGE_MAX_SIDE, VISION_MAX_SIDE
-from src.document_processing.evidence import normalized
+from src.document_processing.evidence import normalized, printed_date
 from src.document_processing.extractor import TextPage, open_document, page_jpeg, page_png
 from src.document_processing.grounding import GroundedValue
 from src.llm import ask_vision, is_cloud_backend
@@ -97,9 +97,18 @@ def dates_in(text: str) -> list[tuple[date, str]]:
 def ocr_line(value: str, page: TextPage, is_date: bool) -> tuple[str, str] | None:
     """(normalised value, OCR line) when the OCR text of the page shows the same value; else None."""
     if is_date:
+        named_day = printed_date(value)
+        if named_day:
+            for line in page.text.splitlines():
+                if normalized(value.strip()) in normalized(line):
+                    return named_day, line.strip()
         wanted = dates_in(value)
         if not wanted:
             return None
+        for line in page.text.splitlines():
+            named = printed_date(line.rsplit(":", 1)[-1])
+            if named == wanted[0][0].isoformat():
+                return named, line.strip()
         for day, line in dates_in(page.text):
             if day == wanted[0][0]:
                 return day.isoformat(), line
@@ -121,6 +130,8 @@ def check_value(pack: Pack, spec: DocumentSpec, page: TextPage, item: VisionValu
     is_date = pack.field(fact_field(spec, item.field)).type == "date"
     match = ocr_line(item.value, page, is_date)
     raw = match[0] if match else (dates_in(item.value)[0][0].isoformat() if is_date and dates_in(item.value) else item.value.strip())
+    if is_date:
+        raw = printed_date(raw) or raw
     try:
         value = coerce_fact(pack, fact_field(spec, item.field), raw)
     except ValueError as error:

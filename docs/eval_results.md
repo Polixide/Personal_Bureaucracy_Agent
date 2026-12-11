@@ -1,4 +1,4 @@
-# Evaluation results (2026-11-28)
+# Evaluation results (2026-12-01)
 
 - Mode: offline; models: offline: eval.policy.RuleFollowingPolicy (no language model); k = 3 runs per scenario.
 - A = static checklist, B = single LLM (no state/rules/tools), D = orchestrator + ReAct workers + Gate 1.
@@ -9,9 +9,9 @@
 
 | system | runs | verdict_accuracy | unknown_kept_rate | fail_recall | date_errors | invented | valid_answer_rate | pass^k | pass@k | avg_llm_calls | avg_seconds | p95_seconds | avg_tokens | cost_usd |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| A | 75 | 0.807 | 0.0 | 0.0 | 0 | 0 | 0.16 | 1/25 | 0.04 | 0.0 | 0.009 | 0.017 | n/a | n/a |
+| A | 75 | 0.807 | 0.0 | 0.0 | 0 | 0 | 0.16 | 1/25 | 0.04 | 0.0 | 0.004 | 0.008 | n/a | n/a |
 | B | not run offline (needs --live) |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| D | 75 | 1.0 | 1.0 | 1.0 | 0 | 0 | 1.0 | 25/25 | 1.0 | 4.64 | 0.049 | 0.076 | n/a | n/a |
+| D | 75 | 1.0 | 1.0 | 1.0 | 0 | 0 | 1.0 | 25/25 | 1.0 | 4.64 | 0.026 | 0.032 | n/a | n/a |
 
 ## Agent behaviour (D)
 

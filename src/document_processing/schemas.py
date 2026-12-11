@@ -154,13 +154,15 @@ class IkametApplicationForm(DocumentInfo):
 
 
 class PassportIdentity(DocumentInfo):
+    passport_issue_date: date | None = None
+    PERIOD = ("passport_issue_date", "expiry_date")
     identity_page_present: bool | None = None
     document_type: Literal["passport_identity_page"] = "passport_identity_page"
     passport_number: str | None = None
     nationality: str | None = None
     expiry_date: date | None = None
     REQUIRED = ("holder_name", "passport_number", "nationality", "expiry_date")
-    DATES = ("expiry_date",)
+    DATES = ("passport_issue_date", "expiry_date")
 
 
 class EntryStamp(DocumentInfo):

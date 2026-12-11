@@ -129,6 +129,10 @@ def _status(truth: Truth) -> str:
 def evaluate_rule(rule: Rule, facts: FactMap) -> RuleResult:
     """Verdict for one rule. `blocked_by` is filled by evaluate_rules (it needs all results)."""
     missing: set[str] = set()
+    if rule.route_field and facts.get(rule.route_field) is None:
+        return RuleResult(rule_id=rule.rule_id, section=rule.section, description=rule.description,
+                          severity=rule.severity, status="unknown", missing_fields=[rule.route_field],
+                          needed_fields=[rule.route_field], source_ids=list(rule.source_ids), rule_status=rule.status)
     truth = evaluate_condition(rule.condition, facts, missing)
     return RuleResult(
         rule_id=rule.rule_id, section=rule.section, description=rule.description,

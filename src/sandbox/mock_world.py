@@ -29,7 +29,7 @@ class SimulationOutcome(BaseModel):
     facts_hash: str
 
 
-def simulate(pack: Pack, values: FactMap, stage_id: str) -> SimulationOutcome:
+def simulate(pack: Pack, values: FactMap, stage_id: str, *, approved_form: str = "") -> SimulationOutcome:
     """Apply the stage's required rules (with prerequisites) to the facts."""
     stage = pack.stage(stage_id)
     if stage is None:
@@ -38,6 +38,20 @@ def simulate(pack: Pack, values: FactMap, stage_id: str) -> SimulationOutcome:
     results = {r.rule_id: r for r in evaluate_rules(pack, values) if r.rule_id in required}
     failing = [rule_id for rule_id in required if results[rule_id].status == "fail"]
     unknown = {rule_id: results[rule_id].needed_fields for rule_id in required if results[rule_id].status == "unknown"}
+    missing = [field for field in stage.required_fields if values.get(field) in (None, "", False)]
+    if missing:
+        unknown["preparation fields"] = missing
+    check_values = values
+    if "practice_application_date" in stage.date_order and "practice_application_date" not in values:
+        check_values = {**values, "practice_application_date": values.get("current_date")}
+    for start, end in stage.date_order.items():
+        absent = [f for f in (start, end) if check_values.get(f) is None]
+        if absent:
+            unknown[f"{start} / {end}"] = absent
+        elif check_values[start] > check_values[end]:
+            failing.append(f"{start} must be on or before {end}")
+    if stage.approved_practice_form and approved_form != stage.approved_practice_form:
+        unknown["practice approval"] = ["approved practice application on current facts"]
     accepted = not failing and not unknown
     if accepted:
         message = f"The mock portal would accept '{stage.title}'. {SIMULATION_NOTE}"
@@ -50,7 +64,18 @@ def simulate(pack: Pack, values: FactMap, stage_id: str) -> SimulationOutcome:
 
 def run_simulation(store: TwinStore, pack: Pack, user_id: str, today: date, stage_id: str) -> tuple[SimulationOutcome, Simulation]:
     """Simulate on the Twin's current facts and store the attempt."""
-    outcome = simulate(pack, twin_view(store, pack, user_id, today).fact_map(), stage_id)
+    values = twin_view(store, pack, user_id, today).fact_map()
+    stage = pack.stage(stage_id)
+    approved = ""
+    if stage and stage.approved_practice_form:
+        for action in store.list_proposals(user_id):
+            if (action.procedure_id == pack.id and action.tool == "fill_pdf" and action.status == "executed"
+                    and action.payload.get("form_id") == stage.approved_practice_form
+                    and action.payload.get("facts_hash") == facts_hash(values)
+                    and promotion_check(store, pack, user_id, today, action.requires_stage)[0]):
+                approved = stage.approved_practice_form
+                break
+    outcome = simulate(pack, values, stage_id, approved_form=approved)
     with store.transaction():
         stored = store.add_simulation(Simulation(user_id=user_id, procedure_id=pack.id, stage_id=stage_id,
                                                  accepted=outcome.accepted, facts_hash=outcome.facts_hash,

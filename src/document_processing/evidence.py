@@ -21,7 +21,29 @@ IDENTIFIER_LABELS = {
     "application_number": r"application\s*(?:number|no\.?|id)|basvuru\s*(?:no\.?|numarasi)",
     "student_id": r"student\s*(?:id|identifier|number)|ogrenci\s*(?:no\.?|numarasi)",
 }
-NAME_LABEL = re.compile(r"^(?:insured(?:\s+person)?|policy\s*holder|holder\s*name|applicant(?:\s*name)?|full\s*name|name\s*(?:/|and)\s*surname|ad(?:i)?\s*/\s*soyad(?:i)?|ad(?:i)?\s+soyad(?:i)?|name)(?:\s*:\s*|\s*$)(.*)$")
+NAME_LABEL = re.compile(r"^(?:isim\s*/\s*name|student(?:\s+(?:full\s+)?name)|student name and surname|name and surname of (?:the )?student|ogrenci(?:nin)?\s+adi\s+soyadi|insured(?:\s+person)?|policy\s*holder|holder\s*name|applicant(?:\s*name)?|full\s*name|name\s*(?:/|and)\s*surname|ad(?:i)?\s*/\s*soyad(?:i)?|ad(?:i)?\s+soyad(?:i)?|name)(?:\s*:\s*|\s*$)(.*)$")
+
+
+MONTHS = (
+    "jan january ocak oca", "feb february subat sub febbr", "mar march mart",
+    "apr april nisan nis", "may mayis", "jun june haziran haz", "jul july temmuz tem",
+    "aug august agustos agu", "sep sept september eylul eyl", "oct october ekim eki",
+    "nov november kasim kas", "dec december aralik ara",
+)
+
+
+def printed_date(value):
+    match = re.fullmatch(r"(\d{1,2})\s+([a-z]+)(?:\s*/\s*([a-z]+))?\s+(\d{4})", normalized(value.strip()))
+    if not match:
+        return None
+    day, first, second, year = match.groups()
+    for month, aliases in enumerate(MONTHS, 1):
+        if first in aliases.split() and (second or first) in aliases.split() and 1900 <= int(year) <= 2100:
+            try:
+                return date(int(year), month, int(day)).isoformat()
+            except ValueError:
+                return None
+    return None
 
 
 def normalized_date(value):
@@ -30,7 +52,7 @@ def normalized_date(value):
         return None
     value = unicodedata.normalize("NFKC", value)
     if not DATE_PATTERN.fullmatch(value):
-        return None
+        return printed_date(value)
     try:
         if "." in value or "/" in value:
             day, month, year = re.split(r"[./]", value)
@@ -80,11 +102,11 @@ def _basic_candidates(chunks):
                 value = line.strip()[match.start(1):].strip()
                 if not value and index + 1 < len(lines):
                     value = lines[index+1].strip()
-                value = re.split(r"[;|\t]", value)[0].strip()
+                value = re.split(r"[;|\t]", value)[0].lstrip(" :：").strip()
                 words = value.replace("-", " ").replace("'", " ").split()
                 if 2 <= len(words) <= 6 and all(word.isalpha() for word in words) and not {"nationality", "citizenship", "surname", "country"}.intersection(normalized(value).split()):
                     candidates.append(dict(kind="name", value=value, page=chunk.number, nearby=line.strip()[:90]))
-        if len(name_parts["first"]) == len(name_parts["last"]) == 1:
+        if len(set(name_parts["first"])) == len(set(name_parts["last"])) == 1:
             value = name_parts["first"][0] + " " + name_parts["last"][0]
             candidates.append(dict(kind="name", value=value, page=chunk.number, nearby="Name / surname labels"))
     return candidates, issues
@@ -125,6 +147,9 @@ def fold(text: str) -> str:
 def source_date(raw: str, order: str | None = None) -> str | None:
     """Normalize calendar-valid numeric dates; ambiguous day/month stays null."""
     raw = re.sub(r"\s*([/.-])\s*", r"\1", unicodedata.normalize("NFKC", raw).strip())
+    named = printed_date(raw)
+    if named:
+        return named
     try:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
             return date.fromisoformat(raw).isoformat() if 1900 <= int(raw[:4]) <= 2100 else None
@@ -312,7 +337,7 @@ def _insurance_company_row(value):
     words = re.findall(r"[a-z]+", folded)
     generic = {"sigorta", "insurance", "health", "saglik", "company", "a", "s", "as", "inc", "ltd", "limited", "co", "corp", "corporation",
                "travel", "medical", "private", "personal", "general", "genel", "international"}
-    boilerplate = {"for", "foreigners", "sartlari", "contract", "agreement", "under", "issued"}
+    boilerplate = {"sozlesmesi", "acente", "acentenin", "fiyat", "kapsami", "for", "foreigners", "sartlari", "contract", "agreement", "under", "issued"}
     return (2 <= len(words) <= 9 and words[0] not in generic
             and not boilerplate.intersection(words)
             and any(len(word) > 1 and word not in generic for word in words))
@@ -332,7 +357,8 @@ def _insurance_text_candidates(chunks):
             nonempty += 1
             # Company mentions are useful in short insurance header lines, not
             # legal paragraphs or arbitrary mentions elsewhere on the page.
-            if nonempty <= 8 and _insurance_company_row(row):
+            next_line = fold(lines[number].strip()) if number < len(lines) else ""
+            if nonempty <= 8 and next_line not in {"policesi","policy","policy conditions"} and _insurance_company_row(row):
                 candidate = _record("insurer", "insurer", row, row, line, chunk.number, number)
                 candidate["insurance_only"] = True
                 evidence.append(candidate)
@@ -447,7 +473,7 @@ def preparation_candidates(chunks):
                     c['profile']=profile;output.append(c)
                 if profile=='PassportIdentity':
                     if re.fullmatch(r'(?:passport(?: identity page)?|pasaport)',folded): add('identity_page_present',line,'true')
-                    labels={'passport_number':r'(?:passport (?:number|no)|pasaport no)', 'nationality':r'(?:nationality|uyrugu|uyruk)'}
+                    labels={'passport_issue_date':r'(?:date of issue|issue date|issuance date|verilis tarihi)', 'passport_number':r'(?:passport (?:number|no)|pasaport no)', 'nationality':r'(?:nationality|uyrugu|uyruk)'}
                 elif profile=='EntryStamp':
                     if any(title in folded for title in ('turkiye entry stamp','turkey entry stamp','turkiye giris')) or folded in {'entry','entry stamp','giris'}: add('entry_stamp_present',line,'true')
                     labels={'latest_entry_date':r'(?:latest (?:turkey|turkiye) entry date|(?:turkey |turkiye )?entry date|giris tarihi)'}
@@ -546,6 +572,9 @@ def source_candidates(chunks):
                         raw = following.strip()
                         quote += "\n" + following
                 field = "institution" if match.group(1) in ("institution", "university") else "insurer"
+                if field == "insurer" and (len(raw.split()) > 10 or LEGAL_REFERENCE.search(fold(raw))
+                                         or _TEXT_EXCLUSIONS.search(fold(raw))):
+                    continue
                 candidates.append(_record(field, field, raw, raw if any(c.isalpha() for c in raw) else None, quote, chunk.number, index))
     administrative = administrative_candidates(chunks)
     if any(c['field']=='requested_end_date' for c in administrative):
@@ -636,7 +665,7 @@ def ground_fields(payload, schema, candidates, issues, chunks=()):
     for field in schema.observation_fields():
         value = payload.get(field)
         selected = field_candidates(field, schema, candidates)
-        auto = insurance or schema.__name__ in {"PassportIdentity","EntryStamp","DeclarationControl","CardFeeReceipt"} or field in {"exchange_student", "program_start_date", "program_end_date", "permit_type"} or any(c.get("administrative") for c in selected) or any(c.get("field")==field and c.get("kind")==field for c in selected) and field in {"institution", "issue_date", "requested_start_date", "requested_end_date"}
+        auto = (schema.__name__ == "StudentCertificate" and field == "holder_name") or insurance or schema.__name__ in {"PassportIdentity","EntryStamp","DeclarationControl","CardFeeReceipt"} or field in {"exchange_student", "program_start_date", "program_end_date", "permit_type"} or any(c.get("administrative") for c in selected) or any(c.get("field")==field and c.get("kind")==field for c in selected) and field in {"institution", "issue_date", "requested_start_date", "requested_end_date"}
         known_kind = schema.__name__ in {"PassportIdentity","EntryStamp","DeclarationControl","CardFeeReceipt"} or field in schema.DATES or field in {"exchange_student", "permit_type","holder_name", "applicant_name", "insurer", "institution", *IDENTIFIER_LABELS}
         if not known_kind:
             continue
@@ -660,7 +689,8 @@ def ground_fields(payload, schema, candidates, issues, chunks=()):
         if unresolved or len(values) > 1:
             payload[field] = None
             ambiguous.append(field)
-            issues.append(f"{field}: ambiguous, invalid, or conflicting labelled source evidence; manual review needed")
+            originals = ", ".join(repr(c["original_value"]) for c in nonempty[:2])
+            issues.append(f"{field}: ambiguous, invalid, or conflicting labelled source evidence; manual review needed ({originals})")
             continue
         if not unique:
             if value is not None:
